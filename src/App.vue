@@ -1,0 +1,333 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronsDown,
+  ChevronsUp,
+  FileUp,
+  Filter,
+  Github,
+  Info,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+  X,
+} from 'lucide-vue-next'
+import UploadPanel from '@/components/UploadPanel.vue'
+import StatsGrid from '@/components/StatsGrid.vue'
+import TimelineItem from '@/components/TimelineItem.vue'
+import StepGroup from '@/components/StepGroup.vue'
+import DetailPanel from '@/components/DetailPanel.vue'
+import SessionLibrary from '@/components/SessionLibrary.vue'
+import TokenBreakdown from '@/components/TokenBreakdown.vue'
+import { fetchSessionById } from '@/api/sessionApi'
+import { parseSession } from '@/parser/sessionParser'
+import { groupTraceSteps } from '@/model/stepGroups'
+import { deleteStoredSession, listStoredSessions, saveStoredSession } from '@/storage/sessionStore'
+import type { SessionTrace, StepType, StoredSession, TraceStep, TraceStepGroup } from '@/types'
+
+const trace = ref<SessionTrace>()
+const selectedStep = ref<TraceStep>()
+const query = ref('')
+const selectedTypes = ref<StepType[]>([])
+const onlyFailed = ref(false)
+const error = ref('')
+const loading = ref(false)
+const sessionIdLoading = ref(false)
+const filterOpen = ref(false)
+const storedSessions = ref<StoredSession[]>([])
+const activeSessionId = ref<string>()
+const collapsedGroupIds = ref<Set<string>>(new Set())
+
+const typeOptions: Array<{ value: StepType; label: string }> = [
+  { value: 'tool', label: '工具' },
+  { value: 'thought', label: '思考' },
+  { value: 'reasoning', label: '推理' },
+  { value: 'message', label: '消息' },
+  { value: 'text', label: '文本' },
+  { value: 'plan', label: '计划' },
+  { value: 'step-start', label: '开始' },
+  { value: 'step-finish', label: '结束' },
+]
+
+const filteredSteps = computed(() => {
+  if (!trace.value) return []
+  const normalizedQuery = query.value.trim().toLowerCase()
+  return trace.value.steps.filter((step) => {
+    if (selectedTypes.value.length && !selectedTypes.value.includes(step.type)) return false
+    if (onlyFailed.value && !/fail|error|reject/i.test(step.status ?? '')) return false
+    return !normalizedQuery || step.searchText.includes(normalizedQuery)
+  })
+})
+
+const maxDuration = computed(() => Math.max(0, ...filteredSteps.value.map((step) => step.durationMs ?? 0)))
+const stepGroups = computed(() => groupTraceSteps(trace.value?.steps ?? []))
+const filteredStepIds = computed(() => new Set(filteredSteps.value.map((step) => step.id)))
+const visibleGroups = computed(() => stepGroups.value
+  .map((group) => ({ group, steps: group.steps.filter((step) => filteredStepIds.value.has(step.id)) }))
+  .filter((entry) => entry.steps.length))
+const allGroupsCollapsed = computed(() =>
+  visibleGroups.value.length > 0 && visibleGroups.value.every(({ group }) => collapsedGroupIds.value.has(group.id)),
+)
+
+const typeCounts = computed(() => {
+  const counts = new Map<StepType, number>()
+  for (const step of trace.value?.steps ?? []) counts.set(step.type, (counts.get(step.type) ?? 0) + 1)
+  return counts
+})
+
+async function loadFile(file: File) {
+  if (!file) return
+  loading.value = true
+  error.value = ''
+  try {
+    const content = await file.text()
+    await loadContent(content, file.name, file.size)
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadContent(content: string, fileName: string, size: number, preferredId?: string) {
+  trace.value = parseSession(content, fileName)
+  const id = preferredId ?? await contentId(content)
+  await saveStoredSession({
+    id,
+    fileName,
+    title: trace.value.title,
+    format: trace.value.format,
+    uploadedAt: Date.now(),
+    size,
+    stepCount: trace.value.steps.length,
+    content,
+  })
+  activeSessionId.value = id
+  storedSessions.value = await listStoredSessions()
+  selectedStep.value = trace.value.steps[0]
+  query.value = ''
+  selectedTypes.value = []
+  onlyFailed.value = false
+  collapsedGroupIds.value = defaultCollapsedGroups(trace.value.steps)
+}
+
+async function loadSessionId(sessionId: string) {
+  sessionIdLoading.value = true
+  error.value = ''
+  try {
+    const content = await fetchSessionById(sessionId)
+    await loadContent(content, `${sessionId}.json`, new Blob([content]).size, sessionId)
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    sessionIdLoading.value = false
+  }
+}
+
+async function contentId(content: string) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(content))
+  return [...new Uint8Array(digest)].slice(0, 12).map((value) => value.toString(16).padStart(2, '0')).join('')
+}
+
+function openStored(session: StoredSession) {
+  try {
+    trace.value = parseSession(session.content, session.fileName)
+    selectedStep.value = trace.value.steps[0]
+    activeSessionId.value = session.id
+    query.value = ''
+    selectedTypes.value = []
+    onlyFailed.value = false
+    collapsedGroupIds.value = defaultCollapsedGroups(trace.value.steps)
+    error.value = ''
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  }
+}
+
+async function removeStored(session: StoredSession) {
+  if (!window.confirm(`从本地历史中删除“${session.title}”？原始文件不会被删除。`)) return
+  await deleteStoredSession(session.id)
+  storedSessions.value = await listStoredSessions()
+  if (activeSessionId.value === session.id) {
+    trace.value = undefined
+    selectedStep.value = undefined
+    activeSessionId.value = undefined
+  }
+}
+
+function toggleType(type: StepType) {
+  selectedTypes.value = selectedTypes.value.includes(type)
+    ? selectedTypes.value.filter((item) => item !== type)
+    : [...selectedTypes.value, type]
+}
+
+function reset() {
+  trace.value = undefined
+  selectedStep.value = undefined
+  error.value = ''
+  activeSessionId.value = undefined
+}
+
+function selectStep(step: TraceStep) {
+  selectedStep.value = step
+}
+
+function defaultCollapsedGroups(steps: TraceStep[]) {
+  return new Set(groupTraceSteps(steps).map((group) => group.id))
+}
+
+function toggleGroup(group: TraceStepGroup) {
+  const next = new Set(collapsedGroupIds.value)
+  if (next.has(group.id)) next.delete(group.id)
+  else next.add(group.id)
+  collapsedGroupIds.value = next
+}
+
+function toggleAllGroups() {
+  collapsedGroupIds.value = allGroupsCollapsed.value
+    ? new Set()
+    : new Set(visibleGroups.value.map(({ group }) => group.id))
+}
+
+onMounted(async () => {
+  try {
+    storedSessions.value = await listStoredSessions()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  }
+})
+</script>
+
+<template>
+  <div class="app-shell has-library" :class="{ 'has-detail': selectedStep }">
+    <header class="app-header">
+      <div class="brand-block">
+        <div class="brand-mark"><Sparkles :size="20" /></div>
+        <div>
+          <h1>Session Trace Viewer</h1>
+          <p>把 agent 的执行过程，从长文本还原成可审计轨迹</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span class="local-badge"><i /> LOCAL ONLY</span>
+        <a href="https://github.com" target="_blank" rel="noreferrer" title="项目说明"><Github :size="18" /></a>
+      </div>
+    </header>
+
+    <SessionLibrary
+      :sessions="storedSessions"
+      :active-id="activeSessionId"
+      :session-id-loading="sessionIdLoading"
+      @open="openStored"
+      @remove="removeStored"
+      @file="loadFile"
+      @session-id="loadSessionId"
+    />
+
+    <main v-if="!trace" class="welcome-view">
+      <div class="hero-copy">
+        <p class="eyebrow">AGENT OBSERVABILITY · WITHOUT THE CLOUD</p>
+        <h2>每一个 step，<br /><em>都应该看得清。</em></h2>
+        <p>上传 HarmonyBot Markdown 或 OpenCode JSON。在本地查看工具调用、推理、耗时、Token 与异常，不上传任何会话内容。</p>
+      </div>
+      <UploadPanel @file="loadFile" />
+      <div v-if="loading" class="notice"><span class="spinner" /> 正在解析会话…</div>
+      <div v-if="error" class="notice error"><AlertTriangle :size="16" /> {{ error }}</div>
+      <div class="capability-strip">
+        <span><b>01</b> 步骤时间线</span>
+        <span><b>02</b> 工具输入输出</span>
+        <span><b>03</b> Token 分解</span>
+        <span><b>04</b> 本地隐私</span>
+      </div>
+    </main>
+
+    <template v-else>
+      <section class="workspace-header">
+        <div class="file-heading">
+          <p class="eyebrow">{{ trace.format.replaceAll('-', ' ') }}</p>
+          <h2>{{ trace.title }}</h2>
+          <p>{{ trace.fileName }}<span v-if="trace.metadata.model"> · {{ trace.metadata.provider }}/{{ trace.metadata.model }}</span></p>
+        </div>
+        <div class="workspace-actions">
+          <label class="button secondary"><FileUp :size="15" /> 更换文件<input class="sr-only" type="file" accept=".md,.markdown,.json" @change="loadFile(($event.target as HTMLInputElement).files?.[0] as File)" /></label>
+          <button class="button ghost" @click="reset"><RotateCcw :size="15" /> 返回</button>
+        </div>
+      </section>
+
+      <section class="dashboard">
+        <StatsGrid :trace="trace" />
+
+        <div v-if="trace.warnings.length" class="warning-stack">
+          <details open>
+            <summary><Info :size="15" /> 数据完整性提示 <span>{{ trace.warnings.length }}</span><ChevronDown :size="14" /></summary>
+            <ul><li v-for="warning in trace.warnings" :key="warning">{{ warning }}</li></ul>
+          </details>
+        </div>
+
+        <section class="overview-grid">
+          <article class="panel token-overview">
+            <div class="panel-heading"><div><p class="eyebrow">USAGE</p><h3>Token 构成</h3></div><span>{{ trace.tokens.source === 'reported' ? '来源：原始数据' : '来源：不可用' }}</span></div>
+            <TokenBreakdown :usage="trace.tokens" />
+          </article>
+          <article class="panel type-overview">
+            <div class="panel-heading"><div><p class="eyebrow">COMPOSITION</p><h3>步骤构成</h3></div><SlidersHorizontal :size="17" /></div>
+            <div class="type-bars">
+              <div v-for="option in typeOptions.filter((item) => typeCounts.get(item.value))" :key="option.value">
+                <span>{{ option.label }}</span>
+                <i><b :style="{ width: `${((typeCounts.get(option.value) ?? 0) / trace.steps.length) * 100}%` }" /></i>
+                <strong>{{ typeCounts.get(option.value) }}</strong>
+              </div>
+            </div>
+          </article>
+        </section>
+
+        <section class="trace-panel panel">
+          <div class="trace-toolbar">
+            <div>
+              <p class="eyebrow">EXECUTION TRACE</p>
+              <h3>执行时间线 <span>{{ filteredSteps.length }} / {{ trace.steps.length }}</span></h3>
+            </div>
+            <div class="toolbar-controls">
+              <button class="button secondary group-toggle" @click="toggleAllGroups">
+                <ChevronsDown v-if="allGroupsCollapsed" :size="15" />
+                <ChevronsUp v-else :size="15" />
+                {{ allGroupsCollapsed ? '全部展开' : '全部折叠' }}
+              </button>
+              <label class="search-box"><Search :size="15" /><input v-model="query" placeholder="搜索命令、文件、输出…" /><button v-if="query" @click="query = ''"><X :size="13" /></button></label>
+              <div class="filter-wrap">
+                <button class="button secondary" :class="{ active: selectedTypes.length || onlyFailed }" @click="filterOpen = !filterOpen"><Filter :size="15" /> 筛选 <span v-if="selectedTypes.length">{{ selectedTypes.length }}</span></button>
+                <div v-if="filterOpen" class="filter-popover">
+                  <p>步骤类型</p>
+                  <div class="filter-chips">
+                    <button v-for="option in typeOptions" :key="option.value" :class="{ active: selectedTypes.includes(option.value) }" @click="toggleType(option.value)">{{ option.label }} <span>{{ typeCounts.get(option.value) ?? 0 }}</span></button>
+                  </div>
+                  <label class="switch-row"><span>只看失败或异常</span><input v-model="onlyFailed" type="checkbox" /><i /></label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="timeline-legend"><span>STEP</span><span>TYPE & CONTENT</span><span>DURATION</span></div>
+          <div v-if="visibleGroups.length" class="timeline-list">
+            <StepGroup
+              v-for="entry in visibleGroups"
+              :key="entry.group.id"
+              :group="entry.group"
+              :collapsed="collapsedGroupIds.has(entry.group.id)"
+              :visible-count="entry.steps.length"
+              @toggle="toggleGroup"
+            >
+              <TimelineItem v-for="step in entry.steps" :key="step.id" :step="step" :selected="selectedStep?.id === step.id" :max-duration="maxDuration" @select="selectStep" />
+            </StepGroup>
+          </div>
+          <div v-else class="empty-state"><Search :size="24" /><h3>没有匹配步骤</h3><p>调整关键词或筛选条件后重试。</p></div>
+        </section>
+      </section>
+    </template>
+
+    <DetailPanel :step="selectedStep" @close="selectedStep = undefined" />
+  </div>
+</template>
