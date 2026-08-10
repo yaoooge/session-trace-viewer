@@ -7,6 +7,7 @@ import {
   compactText,
   normalizeStepType,
   safeJsonParse,
+  sumStepDurations,
   sumTokens,
 } from './utils'
 
@@ -147,8 +148,22 @@ export function parseOpenCodeJson(root: unknown, fileName: string): SessionTrace
 
   const rootRecord = asRecord(root)
   const sessionInfo = asRecord(rootRecord?.info) ?? asRecord(rootRecord?.session) ?? rootRecord
-  const allTimes = steps.flatMap((step) => [step.startMs, step.endMs]).filter((value): value is number => value !== undefined)
-  const durationMs = allTimes.length > 1 ? Math.max(...allTimes) - Math.min(...allTimes) : undefined
+  const messageTimings = messages.map((message) => {
+    const info = messageInfo(message)
+    return { role: asString(info.role), ...timeRange(info) }
+  })
+  const userStarts = messageTimings
+    .filter((timing) => timing.role === 'user' && timing.startMs !== undefined)
+    .map((timing) => timing.startMs as number)
+  const firstUserStartMs = userStarts.length ? Math.min(...userStarts) : undefined
+  const assistantEnds = messageTimings
+    .filter((timing) => timing.role === 'assistant' && timing.endMs !== undefined)
+    .map((timing) => timing.endMs as number)
+  const finalAssistantEndMs = assistantEnds.length ? Math.max(...assistantEnds) : undefined
+  const wallClockDurationMs = firstUserStartMs !== undefined && finalAssistantEndMs !== undefined
+    ? Math.max(0, finalAssistantEndMs - firstUserStartMs)
+    : undefined
+  const durationMs = wallClockDurationMs ?? sumStepDurations(steps)
   const title = asString(sessionInfo?.title) ?? asString(sessionInfo?.name) ?? fileName
   const warnings: string[] = []
   if (!steps.length) warnings.push('JSON 可读取，但没有识别出 OpenCode message/part 结构。')
@@ -165,7 +180,9 @@ export function parseOpenCodeJson(root: unknown, fileName: string): SessionTrace
       provider: asString(sessionInfo?.providerID) ?? asString(asRecord(sessionInfo?.model)?.providerID),
       agent: asString(sessionInfo?.agent),
       durationMs,
-      durationSource: durationMs === undefined ? 'missing' : 'derived',
+      durationSource: durationMs === undefined ? 'missing' : wallClockDurationMs === undefined ? 'step-sum' : 'wall-clock',
+      durationStartMs: wallClockDurationMs === undefined ? undefined : firstUserStartMs,
+      durationEndMs: wallClockDurationMs === undefined ? undefined : finalAssistantEndMs,
     },
     steps,
     tokens: sumTokens(messageTokens),

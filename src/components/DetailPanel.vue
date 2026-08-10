@@ -40,7 +40,7 @@ function duration(value?: number) {
   <aside v-if="step" class="detail-panel">
     <header class="detail-header">
       <div>
-        <p class="eyebrow">STEP {{ String(step.index).padStart(3, '0') }}</p>
+        <p class="eyebrow">PART {{ String(step.index).padStart(3, '0') }}</p>
         <h2>{{ step.title || step.toolName || step.label }}</h2>
       </div>
       <button class="icon-button" title="关闭详情" @click="$emit('close')"><X :size="18" /></button>

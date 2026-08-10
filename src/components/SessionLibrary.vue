@@ -59,7 +59,7 @@ function relativeTime(timestamp: number) {
         <span class="session-copy">
           <strong>{{ session.title }}</strong>
           <small>{{ session.fileName }}</small>
-          <i>{{ session.stepCount }} steps · {{ relativeTime(session.uploadedAt) }}</i>
+          <i>{{ session.stepCount }} STEP · {{ relativeTime(session.uploadedAt) }}</i>
         </span>
         <span class="session-remove" title="从历史中删除" role="button" tabindex="0" @click.stop="$emit('remove', session)" @keydown.enter.stop="$emit('remove', session)"><Trash2 :size="13" /></span>
       </button>

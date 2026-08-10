@@ -1,5 +1,14 @@
 import type { TraceStep, TraceStepGroup } from '@/types'
-import { sumTokens } from '@/parser/utils'
+import { sumStepDurations, sumTokens } from '@/parser/utils'
+
+export interface StepGroupSummary {
+  stepCount: number
+  partCount: number
+  durationMs?: number
+  toolCount: number
+  failedCount: number
+  tokens: TraceStepGroup['tokens']
+}
 
 function firstSummary(steps: TraceStep[]): string {
   const candidate = steps.find((step) =>
@@ -13,8 +22,6 @@ function buildGroup(steps: TraceStep[], index: number, context = false): TraceSt
   const ends = steps.map((step) => step.endMs ?? step.startMs).filter((value): value is number => value !== undefined)
   const startMs = starts.length ? Math.min(...starts) : undefined
   const endMs = ends.length ? Math.max(...ends) : undefined
-  const elapsed = startMs !== undefined && endMs !== undefined ? Math.max(0, endMs - startMs) : undefined
-  const knownDurations = steps.map((step) => step.durationMs).filter((value): value is number => value !== undefined)
 
   return {
     id: context ? `context-${index}` : `step-group-${index}`,
@@ -23,13 +30,18 @@ function buildGroup(steps: TraceStep[], index: number, context = false): TraceSt
     steps,
     startMs,
     endMs,
-    durationMs: elapsed ?? (knownDurations.length ? knownDurations.reduce((sum, value) => sum + value, 0) : undefined),
+    durationMs: startMs !== undefined && endMs !== undefined
+      ? Math.max(0, endMs - startMs)
+      : sumStepDurations(steps),
     toolCount: steps.filter((step) => step.type === 'tool').length,
     tokens: sumTokens(steps.map((step) => step.tokens)),
   }
 }
 
 export function groupTraceSteps(steps: TraceStep[]): TraceStepGroup[] {
+  const hasExecutionMarkers = steps.some((step) => step.type === 'step-start' || step.type === 'step-finish')
+  if (!hasExecutionMarkers) return steps.map((step, index) => buildGroup([step], index + 1))
+
   const groups: TraceStepGroup[] = []
   let current: TraceStep[] = []
   let insideStep = false
@@ -65,4 +77,25 @@ export function groupTraceSteps(steps: TraceStep[]): TraceStepGroup[] {
   }
   flush()
   return groups
+}
+
+export function isExecutionStepGroup(group: TraceStepGroup): boolean {
+  return group.id.startsWith('step-group-')
+}
+
+export function countTraceSteps(steps: TraceStep[]): number {
+  return groupTraceSteps(steps).filter(isExecutionStepGroup).length
+}
+
+export function summarizeTraceStepGroups(groups: TraceStepGroup[]): StepGroupSummary {
+  const durations = groups.map((group) => group.durationMs).filter((value): value is number => value !== undefined)
+  const parts = groups.flatMap((group) => group.steps)
+  return {
+    stepCount: groups.length,
+    partCount: parts.length,
+    durationMs: durations.length ? durations.reduce((total, duration) => total + duration, 0) : undefined,
+    toolCount: groups.reduce((total, group) => total + group.toolCount, 0),
+    failedCount: parts.filter((step) => /fail|error|reject/i.test(step.status ?? '')).length,
+    tokens: sumTokens(groups.map((group) => group.tokens)),
+  }
 }

@@ -19,13 +19,17 @@ import UploadPanel from '@/components/UploadPanel.vue'
 import StatsGrid from '@/components/StatsGrid.vue'
 import TimelineItem from '@/components/TimelineItem.vue'
 import StepGroup from '@/components/StepGroup.vue'
+import StepSelectionSummary from '@/components/StepSelectionSummary.vue'
+import TaskPhase from '@/components/TaskPhase.vue'
 import DetailPanel from '@/components/DetailPanel.vue'
 import SessionLibrary from '@/components/SessionLibrary.vue'
 import TokenBreakdown from '@/components/TokenBreakdown.vue'
 import { fetchSessionById } from '@/api/sessionApi'
 import { parseSession } from '@/parser/sessionParser'
-import { groupTraceSteps } from '@/model/stepGroups'
+import { countTraceSteps, groupTraceSteps, isExecutionStepGroup, summarizeTraceStepGroups } from '@/model/stepGroups'
+import { buildTaskPhases, taskPhaseForStep } from '@/model/taskPhases'
 import { deleteStoredSession, listStoredSessions, saveStoredSession } from '@/storage/sessionStore'
+import type { TraceTaskPhase } from '@/model/taskPhases'
 import type { SessionTrace, StepType, StoredSession, TraceStep, TraceStepGroup } from '@/types'
 
 const trace = ref<SessionTrace>()
@@ -40,6 +44,8 @@ const filterOpen = ref(false)
 const storedSessions = ref<StoredSession[]>([])
 const activeSessionId = ref<string>()
 const collapsedGroupIds = ref<Set<string>>(new Set())
+const collapsedTaskPhaseIds = ref<Set<string>>(new Set())
+const selectedGroupIds = ref<Set<string>>(new Set())
 
 const typeOptions: Array<{ value: StepType; label: string }> = [
   { value: 'tool', label: '工具' },
@@ -68,8 +74,37 @@ const filteredStepIds = computed(() => new Set(filteredSteps.value.map((step) =>
 const visibleGroups = computed(() => stepGroups.value
   .map((group) => ({ group, steps: group.steps.filter((step) => filteredStepIds.value.has(step.id)) }))
   .filter((entry) => entry.steps.length))
+const usesExecutionStepGroups = computed(() => stepGroups.value.some(isExecutionStepGroup))
+const totalTraceStepCount = computed(() => countTraceSteps(trace.value?.steps ?? []))
+const visibleTraceStepCount = computed(() => usesExecutionStepGroups.value
+  ? visibleGroups.value.filter(({ group }) => isExecutionStepGroup(group)).length
+  : filteredSteps.value.length)
+const selectedGroups = computed(() => stepGroups.value.filter((group) => selectedGroupIds.value.has(group.id) && isExecutionStepGroup(group)))
+const selectedGroupSummary = computed(() => summarizeTraceStepGroups(selectedGroups.value))
+const taskPhases = computed(() => buildTaskPhases(trace.value?.steps ?? []))
+const visibleTaskPhases = computed(() => taskPhases.value.flatMap((phase) => {
+  const allEntries = stepGroups.value.filter((group) => {
+    const lastStep = group.steps.at(-1)
+    return lastStep && taskPhaseForStep(taskPhases.value, lastStep.index)?.id === phase.id
+  })
+  const entries = visibleGroups.value.filter(({ group }) => {
+    const lastStep = group.steps.at(-1)
+    return lastStep && taskPhaseForStep(taskPhases.value, lastStep.index)?.id === phase.id
+  })
+  const totalStepCount = usesExecutionStepGroups.value
+    ? allEntries.filter(isExecutionStepGroup).length
+    : phase.partCount
+  const visibleStepCount = usesExecutionStepGroups.value
+    ? entries.filter(({ group }) => isExecutionStepGroup(group)).length
+    : entries.reduce((total, entry) => total + entry.steps.length, 0)
+  return entries.length ? [{ phase, entries, totalStepCount, visibleStepCount }] : []
+}))
 const allGroupsCollapsed = computed(() =>
   visibleGroups.value.length > 0 && visibleGroups.value.every(({ group }) => collapsedGroupIds.value.has(group.id)),
+)
+const allTaskPhasesCollapsed = computed(() =>
+  visibleTaskPhases.value.length > 0
+  && visibleTaskPhases.value.every(({ phase }) => collapsedTaskPhaseIds.value.has(phase.id)),
 )
 
 const typeCounts = computed(() => {
@@ -102,16 +137,18 @@ async function loadContent(content: string, fileName: string, size: number, pref
     format: trace.value.format,
     uploadedAt: Date.now(),
     size,
-    stepCount: trace.value.steps.length,
+    stepCount: countTraceSteps(trace.value.steps),
     content,
   })
   activeSessionId.value = id
   storedSessions.value = await listStoredSessions()
-  selectedStep.value = trace.value.steps[0]
+  selectedStep.value = undefined
   query.value = ''
   selectedTypes.value = []
   onlyFailed.value = false
   collapsedGroupIds.value = defaultCollapsedGroups(trace.value.steps)
+  collapsedTaskPhaseIds.value = new Set()
+  selectedGroupIds.value = new Set()
 }
 
 async function loadSessionId(sessionId: string) {
@@ -135,12 +172,14 @@ async function contentId(content: string) {
 function openStored(session: StoredSession) {
   try {
     trace.value = parseSession(session.content, session.fileName)
-    selectedStep.value = trace.value.steps[0]
+    selectedStep.value = undefined
     activeSessionId.value = session.id
     query.value = ''
     selectedTypes.value = []
     onlyFailed.value = false
     collapsedGroupIds.value = defaultCollapsedGroups(trace.value.steps)
+    collapsedTaskPhaseIds.value = new Set()
+    selectedGroupIds.value = new Set()
     error.value = ''
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
@@ -154,6 +193,7 @@ async function removeStored(session: StoredSession) {
   if (activeSessionId.value === session.id) {
     trace.value = undefined
     selectedStep.value = undefined
+    selectedGroupIds.value = new Set()
     activeSessionId.value = undefined
   }
 }
@@ -167,6 +207,7 @@ function toggleType(type: StepType) {
 function reset() {
   trace.value = undefined
   selectedStep.value = undefined
+  selectedGroupIds.value = new Set()
   error.value = ''
   activeSessionId.value = undefined
 }
@@ -186,15 +227,51 @@ function toggleGroup(group: TraceStepGroup) {
   collapsedGroupIds.value = next
 }
 
+function toggleTaskPhase(phase: TraceTaskPhase) {
+  const next = new Set(collapsedTaskPhaseIds.value)
+  if (next.has(phase.id)) next.delete(phase.id)
+  else next.add(phase.id)
+  collapsedTaskPhaseIds.value = next
+}
+
+function toggleGroupSelection(group: TraceStepGroup) {
+  const next = new Set(selectedGroupIds.value)
+  if (next.has(group.id)) next.delete(group.id)
+  else next.add(group.id)
+  selectedGroupIds.value = next
+}
+
+function clearGroupSelection() {
+  selectedGroupIds.value = new Set()
+}
+
 function toggleAllGroups() {
   collapsedGroupIds.value = allGroupsCollapsed.value
     ? new Set()
     : new Set(visibleGroups.value.map(({ group }) => group.id))
 }
 
+function toggleAllTaskPhases() {
+  collapsedTaskPhaseIds.value = allTaskPhasesCollapsed.value
+    ? new Set()
+    : new Set(visibleTaskPhases.value.map(({ phase }) => phase.id))
+}
+
 onMounted(async () => {
   try {
-    storedSessions.value = await listStoredSessions()
+    const sessions = await listStoredSessions()
+    const normalized = sessions.map((session) => {
+      try {
+        const stepCount = countTraceSteps(parseSession(session.content, session.fileName).steps)
+        return stepCount === session.stepCount ? session : { ...session, stepCount }
+      } catch {
+        return session
+      }
+    })
+    await Promise.all(normalized
+      .filter((session, index) => session.stepCount !== sessions[index].stepCount)
+      .map(saveStoredSession))
+    storedSessions.value = normalized
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   }
@@ -273,7 +350,7 @@ onMounted(async () => {
             <TokenBreakdown :usage="trace.tokens" />
           </article>
           <article class="panel type-overview">
-            <div class="panel-heading"><div><p class="eyebrow">COMPOSITION</p><h3>步骤构成</h3></div><SlidersHorizontal :size="17" /></div>
+            <div class="panel-heading"><div><p class="eyebrow">PART COMPOSITION</p><h3>STEP 内容构成</h3></div><SlidersHorizontal :size="17" /></div>
             <div class="type-bars">
               <div v-for="option in typeOptions.filter((item) => typeCounts.get(item.value))" :key="option.value">
                 <span>{{ option.label }}</span>
@@ -288,13 +365,18 @@ onMounted(async () => {
           <div class="trace-toolbar">
             <div>
               <p class="eyebrow">EXECUTION TRACE</p>
-              <h3>执行时间线 <span>{{ filteredSteps.length }} / {{ trace.steps.length }}</span></h3>
+              <h3>执行时间线 <span>{{ visibleTraceStepCount }} / {{ totalTraceStepCount }} STEP</span></h3>
             </div>
             <div class="toolbar-controls">
+              <button v-if="taskPhases.length" class="button secondary group-toggle" @click="toggleAllTaskPhases">
+                <ChevronsDown v-if="allTaskPhasesCollapsed" :size="15" />
+                <ChevronsUp v-else :size="15" />
+                {{ allTaskPhasesCollapsed ? '全部 Task 展开' : '全部 Task 折叠' }}
+              </button>
               <button class="button secondary group-toggle" @click="toggleAllGroups">
                 <ChevronsDown v-if="allGroupsCollapsed" :size="15" />
                 <ChevronsUp v-else :size="15" />
-                {{ allGroupsCollapsed ? '全部展开' : '全部折叠' }}
+                {{ allGroupsCollapsed ? '全部 STEP 展开' : '全部 STEP 折叠' }}
               </button>
               <label class="search-box"><Search :size="15" /><input v-model="query" placeholder="搜索命令、文件、输出…" /><button v-if="query" @click="query = ''"><X :size="13" /></button></label>
               <div class="filter-wrap">
@@ -310,18 +392,49 @@ onMounted(async () => {
             </div>
           </div>
 
+          <StepSelectionSummary v-if="selectedGroupSummary.stepCount" :summary="selectedGroupSummary" @clear="clearGroupSelection" />
           <div class="timeline-legend"><span>STEP</span><span>TYPE & CONTENT</span><span>DURATION</span></div>
-          <div v-if="visibleGroups.length" class="timeline-list">
-            <StepGroup
-              v-for="entry in visibleGroups"
-              :key="entry.group.id"
-              :group="entry.group"
-              :collapsed="collapsedGroupIds.has(entry.group.id)"
-              :visible-count="entry.steps.length"
-              @toggle="toggleGroup"
-            >
-              <TimelineItem v-for="step in entry.steps" :key="step.id" :step="step" :selected="selectedStep?.id === step.id" :max-duration="maxDuration" @select="selectStep" />
-            </StepGroup>
+          <div v-if="visibleGroups.length" class="timeline-list" :class="{ 'has-task-phases': taskPhases.length }">
+            <template v-if="taskPhases.length">
+              <TaskPhase
+                v-for="entry in visibleTaskPhases"
+                :key="entry.phase.id"
+                :phase="entry.phase"
+                :collapsed="collapsedTaskPhaseIds.has(entry.phase.id)"
+                :visible-step-count="entry.visibleStepCount"
+                :total-step-count="entry.totalStepCount"
+                @toggle="toggleTaskPhase"
+              >
+                <StepGroup
+                  v-for="groupEntry in entry.entries"
+                  :key="groupEntry.group.id"
+                  :group="groupEntry.group"
+                  :collapsed="collapsedGroupIds.has(groupEntry.group.id)"
+                  :visible-count="groupEntry.steps.length"
+                  :selectable="isExecutionStepGroup(groupEntry.group)"
+                  :selected="selectedGroupIds.has(groupEntry.group.id)"
+                  @toggle="toggleGroup"
+                  @select="toggleGroupSelection"
+                >
+                  <TimelineItem v-for="step in groupEntry.steps" :key="step.id" :step="step" :selected="selectedStep?.id === step.id" :max-duration="maxDuration" @select="selectStep" />
+                </StepGroup>
+              </TaskPhase>
+            </template>
+            <template v-else>
+              <StepGroup
+                v-for="entry in visibleGroups"
+                :key="entry.group.id"
+                :group="entry.group"
+                :collapsed="collapsedGroupIds.has(entry.group.id)"
+                :visible-count="entry.steps.length"
+                :selectable="isExecutionStepGroup(entry.group)"
+                :selected="selectedGroupIds.has(entry.group.id)"
+                @toggle="toggleGroup"
+                @select="toggleGroupSelection"
+              >
+                <TimelineItem v-for="step in entry.steps" :key="step.id" :step="step" :selected="selectedStep?.id === step.id" :max-duration="maxDuration" @select="selectStep" />
+              </StepGroup>
+            </template>
           </div>
           <div v-else class="empty-state"><Search :size="24" /><h3>没有匹配步骤</h3><p>调整关键词或筛选条件后重试。</p></div>
         </section>

@@ -1,4 +1,4 @@
-import type { StepType, TokenUsage } from '@/types'
+import type { StepType, TokenUsage, TraceStep } from '@/types'
 
 export function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -63,6 +63,20 @@ export function sumTokens(usages: Array<TokenUsage | undefined>): TokenUsage {
     cacheWrite: sum('cacheWrite'),
     source: 'reported',
   }
+}
+
+export function sumStepDurations(steps: Array<Pick<TraceStep, 'durationMs'>>): number | undefined {
+  const durations = steps
+    .map((step) => step.durationMs)
+    .filter((value): value is number => value !== undefined && Number.isFinite(value) && value >= 0)
+  return durations.length ? durations.reduce((total, duration) => total + duration, 0) : undefined
+}
+
+export function stepTimeSpan(steps: Array<Pick<TraceStep, 'startMs' | 'endMs'>>): number | undefined {
+  const starts = steps.map((step) => step.startMs).filter((value): value is number => value !== undefined && Number.isFinite(value))
+  const ends = steps.map((step) => step.endMs).filter((value): value is number => value !== undefined && Number.isFinite(value))
+  if (!starts.length || !ends.length) return undefined
+  return Math.max(0, Math.max(...ends) - Math.min(...starts))
 }
 
 export function buildSearchText(parts: unknown[]): string {

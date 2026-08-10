@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Braces, Clock3, Coins, TriangleAlert, Wrench } from 'lucide-vue-next'
+import { countTraceSteps } from '@/model/stepGroups'
 import type { SessionTrace } from '@/types'
 
 const props = defineProps<{ trace: SessionTrace }>()
 
 const toolCount = computed(() => props.trace.steps.filter((step) => step.type === 'tool').length)
+const stepCount = computed(() => countTraceSteps(props.trace.steps))
 const failedCount = computed(() => props.trace.steps.filter((step) => /fail|error|reject/i.test(step.status ?? '')).length)
 
 function formatDuration(value?: number) {
@@ -22,7 +24,11 @@ function formatNumber(value?: number) {
 
 const durationLabel = computed(() => {
   if (props.trace.metadata.durationMs !== undefined) {
-    return `总耗时 · ${props.trace.metadata.durationSource === 'derived' ? '时间戳推导' : '上报'}`
+    const sourceLabel = props.trace.metadata.durationSource === 'step-sum'
+      ? '步骤求和'
+      : props.trace.metadata.durationSource === 'wall-clock' ? '首次 Prompt → 最终完成'
+      : props.trace.metadata.durationSource === 'derived' ? '时间戳推导' : '上报'
+    return `总耗时 · ${sourceLabel}`
   }
   if (props.trace.metadata.reportedAssistantDurationMs !== undefined) {
     return `总耗时不可算 · 响应累计 ${formatDuration(props.trace.metadata.reportedAssistantDurationMs)}`
@@ -35,7 +41,7 @@ const durationLabel = computed(() => {
   <div class="stats-grid">
     <article class="stat-card accent-blue">
       <span class="stat-icon"><Braces :size="17" /></span>
-      <div><strong>{{ trace.steps.length }}</strong><span>步骤</span></div>
+      <div><strong>{{ stepCount }}</strong><span>STEP</span></div>
     </article>
     <article class="stat-card accent-violet">
       <span class="stat-icon"><Wrench :size="17" /></span>

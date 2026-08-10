@@ -56,5 +56,41 @@ rawOutput:
     expect(trace.format).toBe('opencode-json')
     expect(trace.tokens.total).toBe(30)
     expect(trace.steps[0].durationMs).toBe(80)
+    expect(trace.metadata.durationMs).toBe(80)
+    expect(trace.metadata.durationSource).toBe('step-sum')
+  })
+
+  it('calculates total duration by summing steps instead of including gaps between them', () => {
+    const trace = parseSession(JSON.stringify({
+      info: { title: 'Session with a long idle gap' },
+      messages: [{
+        info: { role: 'assistant' },
+        parts: [
+          { type: 'reasoning', text: 'First', time: { start: 100, end: 180 } },
+          { type: 'tool', tool: 'build', state: { time: { start: 1_000_000, end: 1_000_050 } } },
+        ],
+      }],
+    }), 'gap.json')
+
+    expect(trace.steps.map((step) => step.durationMs)).toEqual([80, 50])
+    expect(trace.metadata.durationMs).toBe(130)
+    expect(trace.metadata.durationSource).toBe('step-sum')
+  })
+
+  it('calculates wall-clock duration from the first user prompt to final assistant completion', () => {
+    const trace = parseSession(JSON.stringify({
+      info: { title: 'Confirmed session' },
+      messages: [
+        { info: { role: 'user', time: { created: 100 } } },
+        { info: { role: 'assistant', time: { created: 110, completed: 500 } }, parts: [{ type: 'text', text: 'Proposal', time: { start: 110, end: 200 } }] },
+        { info: { role: 'user', time: { created: 1_000 } } },
+        { info: { role: 'assistant', time: { created: 1_010, completed: 2_200 } }, parts: [{ type: 'tool', tool: 'build', state: { time: { start: 1_100, end: 1_300 } } }] },
+      ],
+    }), 'confirmed.json')
+
+    expect(trace.metadata.durationMs).toBe(2_100)
+    expect(trace.metadata.durationSource).toBe('wall-clock')
+    expect(trace.metadata.durationStartMs).toBe(100)
+    expect(trace.metadata.durationEndMs).toBe(2_200)
   })
 })

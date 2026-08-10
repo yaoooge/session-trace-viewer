@@ -48,7 +48,7 @@ function duration(value?: number) {
 
 <template>
   <button class="timeline-item" :class="[{ selected, failed }, `type-${step.type}`]" @click="$emit('select', step)">
-    <span class="step-index">{{ String(step.index).padStart(3, '0') }}</span>
+    <span class="step-index">PART {{ String(step.index).padStart(3, '0') }}</span>
     <span class="step-node"><component :is="icon" :size="15" /></span>
     <span class="step-main">
       <span class="step-kicker">

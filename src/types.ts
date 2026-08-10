@@ -59,7 +59,9 @@ export interface SessionMetadata {
   provider?: string
   agent?: string
   durationMs?: number
-  durationSource: 'reported' | 'derived' | 'missing'
+  durationSource: 'reported' | 'derived' | 'step-sum' | 'wall-clock' | 'missing'
+  durationStartMs?: number
+  durationEndMs?: number
   reportedAssistantDurationMs?: number
   reportedAssistantTurnCount?: number
 }
