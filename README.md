@@ -10,7 +10,7 @@
 - OpenCode `todowrite` 任务阶段：在时间线中标记同一待办的步骤，支持按 Task 折叠并汇总耗时、Token 和工具调用；对跨级更新的清单显示为合并区间，不伪造精确边界。
 - STEP 口径：OpenCode 中一组 `step-start … step-finish` 算 1 个 STEP；组内的 tool、reasoning、text 等称为 PART。总览、Task、时间线和历史列表统一使用 STEP 数。
 - STEP 多选：可独立选择多个语义 STEP，汇总其墙钟耗时、Token、工具调用、PART 和异常数；Task 与 STEP 折叠不会清除选择。
-- 已上传的 session 会保存到浏览器 IndexedDB，可从左侧列表重新打开或移除。
+- 已上传的 session 会保存到浏览器 IndexedDB，可从左侧列表重新打开、重命名或移除。
 
 Markdown 本身没有逐次 token 时，界面会明确显示“未提供”，不会用估算值冒充真实数据。Markdown
 中的 `duration` 是 assistant 响应耗时，并非完整 session 历时，因此只作为补充信息展示；OpenCode

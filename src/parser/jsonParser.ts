@@ -163,6 +163,7 @@ export function parseOpenCodeJson(root: unknown, fileName: string): SessionTrace
   const wallClockDurationMs = firstUserStartMs !== undefined && finalAssistantEndMs !== undefined
     ? Math.max(0, finalAssistantEndMs - firstUserStartMs)
     : undefined
+  const sessionStartMs = timeRange(sessionInfo).startMs ?? firstUserStartMs
   const durationMs = wallClockDurationMs ?? sumStepDurations(steps)
   const title = asString(sessionInfo?.title) ?? asString(sessionInfo?.name) ?? fileName
   const warnings: string[] = []
@@ -176,6 +177,7 @@ export function parseOpenCodeJson(root: unknown, fileName: string): SessionTrace
     title,
     format: partEntries.length ? 'opencode-json' : 'generic-json',
     metadata: {
+      startedAtMs: sessionStartMs,
       model: asString(sessionInfo?.modelID) ?? asString(asRecord(sessionInfo?.model)?.modelID),
       provider: asString(sessionInfo?.providerID) ?? asString(asRecord(sessionInfo?.model)?.providerID),
       agent: asString(sessionInfo?.agent),

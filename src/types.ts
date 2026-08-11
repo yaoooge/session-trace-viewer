@@ -54,6 +54,7 @@ export interface TraceStepGroup {
 }
 
 export interface SessionMetadata {
+  startedAtMs?: number
   completedAt?: string
   model?: string
   provider?: string

@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import {
   AlertTriangle,
+  CalendarClock,
   ChevronDown,
   ChevronsDown,
   ChevronsUp,
@@ -46,6 +47,20 @@ const activeSessionId = ref<string>()
 const collapsedGroupIds = ref<Set<string>>(new Set())
 const collapsedTaskPhaseIds = ref<Set<string>>(new Set())
 const selectedGroupIds = ref<Set<string>>(new Set())
+
+const formattedSessionStart = computed(() => {
+  const startedAtMs = trace.value?.metadata.startedAtMs
+  if (startedAtMs === undefined) return ''
+  return new Intl.DateTimeFormat('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(startedAtMs)
+})
 
 const typeOptions: Array<{ value: StepType; label: string }> = [
   { value: 'tool', label: '工具' },
@@ -130,6 +145,8 @@ async function loadFile(file: File) {
 async function loadContent(content: string, fileName: string, size: number, preferredId?: string) {
   trace.value = parseSession(content, fileName)
   const id = preferredId ?? await contentId(content)
+  const existingTitle = storedSessions.value.find((session) => session.id === id)?.title
+  if (existingTitle) trace.value.title = existingTitle
   await saveStoredSession({
     id,
     fileName,
@@ -172,6 +189,7 @@ async function contentId(content: string) {
 function openStored(session: StoredSession) {
   try {
     trace.value = parseSession(session.content, session.fileName)
+    trace.value.title = session.title
     selectedStep.value = undefined
     activeSessionId.value = session.id
     query.value = ''
@@ -181,6 +199,20 @@ function openStored(session: StoredSession) {
     collapsedTaskPhaseIds.value = new Set()
     selectedGroupIds.value = new Set()
     error.value = ''
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  }
+}
+
+async function renameStored(session: StoredSession, title: string) {
+  const normalizedTitle = title.trim()
+  if (!normalizedTitle || normalizedTitle === session.title) return
+  error.value = ''
+  try {
+    const renamedSession = { ...session, title: normalizedTitle }
+    await saveStoredSession(renamedSession)
+    storedSessions.value = await listStoredSessions()
+    if (activeSessionId.value === session.id && trace.value) trace.value.title = normalizedTitle
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   }
@@ -299,6 +331,7 @@ onMounted(async () => {
       :active-id="activeSessionId"
       :session-id-loading="sessionIdLoading"
       @open="openStored"
+      @rename="renameStored"
       @remove="removeStored"
       @file="loadFile"
       @session-id="loadSessionId"
@@ -328,9 +361,12 @@ onMounted(async () => {
           <h2>{{ trace.title }}</h2>
           <p>{{ trace.fileName }}<span v-if="trace.metadata.model"> · {{ trace.metadata.provider }}/{{ trace.metadata.model }}</span></p>
         </div>
-        <div class="workspace-actions">
-          <label class="button secondary"><FileUp :size="15" /> 更换文件<input class="sr-only" type="file" accept=".md,.markdown,.json" @change="loadFile(($event.target as HTMLInputElement).files?.[0] as File)" /></label>
-          <button class="button ghost" @click="reset"><RotateCcw :size="15" /> 返回</button>
+        <div class="workspace-aside">
+          <p v-if="formattedSessionStart" class="session-start"><CalendarClock :size="14" /> 开始时间 {{ formattedSessionStart }}</p>
+          <div class="workspace-actions">
+            <label class="button secondary"><FileUp :size="15" /> 更换文件<input class="sr-only" type="file" accept=".md,.markdown,.json" @change="loadFile(($event.target as HTMLInputElement).files?.[0] as File)" /></label>
+            <button class="button ghost" @click="reset"><RotateCcw :size="15" /> 返回</button>
+          </div>
         </div>
       </section>
 

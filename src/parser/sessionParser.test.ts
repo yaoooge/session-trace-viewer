@@ -43,7 +43,7 @@ rawOutput:
 
   it('parses OpenCode message tokens and parts', () => {
     const trace = parseSession(JSON.stringify({
-      info: { title: 'Demo session' },
+      info: { title: 'Demo session', time: { created: 1_723_456_789_000 } },
       messages: [{
         info: {
           role: 'assistant',
@@ -56,6 +56,7 @@ rawOutput:
     expect(trace.format).toBe('opencode-json')
     expect(trace.tokens.total).toBe(30)
     expect(trace.steps[0].durationMs).toBe(80)
+    expect(trace.metadata.startedAtMs).toBe(1_723_456_789_000)
     expect(trace.metadata.durationMs).toBe(80)
     expect(trace.metadata.durationSource).toBe('step-sum')
   })
@@ -90,6 +91,7 @@ rawOutput:
 
     expect(trace.metadata.durationMs).toBe(2_100)
     expect(trace.metadata.durationSource).toBe('wall-clock')
+    expect(trace.metadata.startedAtMs).toBe(100)
     expect(trace.metadata.durationStartMs).toBe(100)
     expect(trace.metadata.durationEndMs).toBe(2_200)
   })
