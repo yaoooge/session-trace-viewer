@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { Check, ChevronDown, Clock3, Coins, Wrench } from 'lucide-vue-next'
+import { CalendarClock, Check, ChevronDown, Clock3, Coins, Wrench } from 'lucide-vue-next'
 import type { TraceStepGroup } from '@/types'
+import { formatDateTime, formatTime } from '@/format/time'
 
 defineProps<{
   group: TraceStepGroup
@@ -48,7 +49,8 @@ function number(value?: number) {
           <small>{{ visibleCount === group.steps.length ? `${group.steps.length} PART` : `${visibleCount} / ${group.steps.length} PART` }}</small>
         </span>
         <span class="step-group-metrics">
-          <i><Clock3 :size="12" />{{ duration(group.durationMs) }}</i>
+          <i class="step-start-time" :title="group.startMs === undefined ? '开始时间未知' : `开始时间 ${formatDateTime(group.startMs)}`"><CalendarClock :size="12" />{{ formatTime(group.startMs) }}</i>
+          <i class="step-elapsed-time" title="耗时"><Clock3 :size="12" />{{ duration(group.durationMs) }}</i>
           <i><Wrench :size="12" />{{ group.toolCount }}</i>
           <i><Coins :size="12" />{{ number(group.tokens.total) }}</i>
         </span>
