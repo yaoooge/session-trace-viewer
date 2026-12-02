@@ -1,11 +1,16 @@
 <script setup lang="ts">
 import { ArrowRight, Database, List, LoaderCircle, Search, X } from 'lucide-vue-next'
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, useId, watch } from 'vue'
 import { searchDatabaseSessions, type SessionDatabaseSource } from '@/api/sessionApi'
 
-const props = defineProps<{ busy?: boolean; error?: string }>()
+const props = defineProps<{ active: boolean; importedPaths: string[]; busy?: boolean; error?: string }>()
 const emit = defineEmits<{ load: [id: string, database?: SessionDatabaseSource] }>()
+const formId = useId()
 
+const pathHistoryKey = 'session-trace-viewer.database-paths'
+const pathHistoryLimit = 12
+const savedPaths = ref(readSavedPaths())
+const pathHistory = computed(() => [...new Set([...savedPaths.value, ...props.importedPaths])].slice(0, pathHistoryLimit))
 const source = ref<'default' | 'custom'>('default')
 const path = ref('')
 const sessionId = ref('')
@@ -21,37 +26,80 @@ const recentSessions = shallowRef<Awaited<ReturnType<typeof searchDatabaseSessio
 const recentError = ref('')
 const checkingPath = ref(false)
 
-watch(customPath, (databasePath, _previous, onCleanup) => {
+function readSavedPaths(): string[] {
+  try {
+    const data: unknown = JSON.parse(localStorage.getItem(pathHistoryKey) ?? '[]')
+    return Array.isArray(data) ? data.filter((item): item is string => typeof item === 'string' && item.trim() !== '').map((item) => item.trim()) : []
+  } catch {
+    return []
+  }
+}
+
+function rememberPath(databasePath?: string) {
+  if (!databasePath || savedPaths.value[0] === databasePath) return
+  savedPaths.value = [databasePath, ...savedPaths.value.filter((saved) => saved !== databasePath)].slice(0, pathHistoryLimit)
+  try {
+    localStorage.setItem(pathHistoryKey, JSON.stringify(savedPaths.value))
+  } catch {
+    // Preserve access to the paths for the current page when storage is unavailable.
+  }
+}
+
+function chooseHistoryPath(event: Event) {
+  const select = event.target as HTMLSelectElement
+  if (!select.value) return
+  path.value = select.value
+  rememberPath(select.value)
+  select.value = ''
+}
+
+function commitPathOnEnter(event: KeyboardEvent) {
+  if (event.isComposing) return
+  event.preventDefault()
+  rememberPath(customPath.value)
+}
+
+watch(source, (selected) => {
+  if (selected === 'custom' && !path.value.trim()) path.value = pathHistory.value[0] ?? ''
+})
+
+watch([() => props.active, sourceReady, customPath], ([active, ready, databasePath], _previous, onCleanup) => {
   recentSessions.value = undefined
   recentError.value = ''
-  checkingPath.value = !!databasePath
-  if (!databasePath) return
+  checkingPath.value = active && ready
+  if (!active || !ready) return
 
   const request = new AbortController()
   const timer = setTimeout(async () => {
     try {
       const preview = await searchDatabaseSessions({ path: databasePath }, '', request.signal)
-      if (!request.signal.aborted) recentSessions.value = preview.sessions.slice(0, 5)
+      if (!request.signal.aborted) {
+        recentSessions.value = preview.sessions.slice(0, 5)
+        rememberPath(databasePath)
+      }
     } catch (cause) {
       if (!request.signal.aborted) recentError.value = cause instanceof Error ? cause.message : String(cause)
     } finally {
       if (!request.signal.aborted) checkingPath.value = false
     }
-  }, 350)
+  }, databasePath ? 350 : 0)
 
   onCleanup(() => {
     clearTimeout(timer)
     request.abort()
   })
-})
+}, { immediate: true })
 
 function submitId() {
   const id = sessionId.value.trim()
-  if (!props.busy && id && sourceReady.value) emit('load', id, customPath.value ? { path: customPath.value } : undefined)
+  if (props.busy || !id || !sourceReady.value) return
+  rememberPath(customPath.value)
+  emit('load', id, customPath.value ? { path: customPath.value } : undefined)
 }
 
 function openBrowser() {
   if (props.busy || !sourceReady.value || !dialog.value) return
+  rememberPath(customPath.value)
   query.value = ''
   dialog.value.showModal()
   void search()
@@ -80,6 +128,7 @@ function cancelSearch() {
 
 function openSession(id: string) {
   if (props.busy) return
+  rememberPath(customPath.value)
   sessionId.value = id
   dialog.value?.close()
   emit('load', id, { path: customPath.value })
@@ -88,15 +137,33 @@ function openSession(id: string) {
 
 <template>
   <form class="session-id-form" @submit.prevent="submitId">
-    <label for="session-source"><Database :size="13" /> OpenCode 来源</label>
-    <select id="session-source" v-model="source" :disabled="busy">
+    <label :for="formId + '-source'"><Database :size="13" /> OpenCode 来源</label>
+    <select :id="formId + '-source'" v-model="source" :disabled="busy">
       <option value="default">默认 OpenCode</option>
       <option value="custom">自定义 SQLite</option>
     </select>
     <label v-if="source === 'custom'" class="session-database-field">
       <span class="sr-only">SQLite 数据库路径</span>
-      <input v-model="path" :disabled="busy" autocomplete="off" spellcheck="false" placeholder="/path/to/opencode.db" />
+      <input
+        v-model="path"
+        :disabled="busy"
+        autocomplete="off"
+        spellcheck="false"
+        placeholder="/path/to/opencode.db"
+        @change="rememberPath(customPath)"
+        @keydown.enter="commitPathOnEnter"
+      />
     </label>
+    <select
+      v-if="source === 'custom' && pathHistory.length"
+      class="session-database-history"
+      aria-label="历史数据库地址"
+      :disabled="busy"
+      @change="chooseHistoryPath"
+    >
+      <option value="" disabled selected>历史数据库地址</option>
+      <option v-for="saved in pathHistory" :key="saved" :value="saved">{{ saved }}</option>
+    </select>
     <div class="session-id-row">
       <input v-model="sessionId" :disabled="busy" autocomplete="off" spellcheck="false" placeholder="ses_..." aria-label="OpenCode Session ID" />
       <button :disabled="busy || !sessionId.trim() || !sourceReady" type="submit" title="读取 Session" aria-label="读取 Session">
@@ -108,8 +175,8 @@ function openSession(id: string) {
       <List :size="14" /> 浏览会话
     </button>
     <p v-if="error && error !== recentError" class="session-source-error" role="alert">{{ error }}</p>
-    <section v-if="customPath" class="session-db-preview" aria-labelledby="session-db-preview-heading">
-      <h3 id="session-db-preview-heading">数据库最近会话</h3>
+    <section v-if="sourceReady" class="session-db-preview" :aria-labelledby="formId + '-recent'">
+      <h3 :id="formId + '-recent'">数据库最近会话</h3>
       <p v-if="checkingPath" class="session-db-status" role="status"><LoaderCircle class="spin-icon" :size="13" /> 正在读取会话…</p>
       <p v-else-if="recentError" class="session-source-error" role="alert">{{ recentError }}</p>
       <ul v-else-if="recentSessions?.length" class="session-db-sessions">
@@ -125,9 +192,9 @@ function openSession(id: string) {
     </section>
   </form>
 
-  <dialog ref="dialog" class="session-browser" aria-labelledby="session-browser-title" @close="cancelSearch">
+  <dialog ref="dialog" class="session-browser" :aria-labelledby="formId + '-heading'" @close="cancelSearch">
     <header>
-      <h2 id="session-browser-title">浏览 OpenCode 会话</h2>
+      <h2 :id="formId + '-heading'">浏览 OpenCode 会话</h2>
       <button class="icon-button" type="button" title="关闭" aria-label="关闭" @click="dialog?.close()"><X :size="17" /></button>
     </header>
     <form class="session-browser-search" @submit.prevent="search">

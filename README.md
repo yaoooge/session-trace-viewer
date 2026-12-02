@@ -11,6 +11,7 @@
 - STEP 口径：OpenCode 中一组 `step-start … step-finish` 算 1 个 STEP；组内的 tool、reasoning、text 等称为 PART。总览、Task、时间线和历史列表统一使用 STEP 数。
 - STEP 多选：可独立选择多个语义 STEP，汇总其墙钟耗时、Token、工具调用、PART 和异常数；Task 与 STEP 折叠不会清除选择。
 - 已上传的 session 会保存到浏览器 IndexedDB，可从左侧列表重新打开、重命名或移除。
+- Session 对比：在「会话历史」或侧栏勾选 2–6 条记录，在一张 ECharts 柱状图中查看耗时、总 Token、STEP、工具调用和工具异常。每组柱以该指标的同口径最大值为 100%，基准有数据时优先采用基准口径。悬停或展开「原始值与基准差」可查看原始数值和统计口径。工具差异表可直接打开筛选后的时间线。
 
 Markdown 本身没有逐次 token 时，界面会明确显示“未提供”，不会用估算值冒充真实数据。Markdown
 中的 `duration` 是 assistant 响应耗时，并非完整 session 历时，因此只作为补充信息展示；OpenCode
@@ -29,7 +30,9 @@ npm run dev
 浏览器打开终端显示的本地地址。`npm run dev` 会同时启动 Vue 页面和只监听 `127.0.0.1`
 的 Session API。JSON 和 Markdown 文件通过浏览器 File API 读取，OpenCode 数据库由本机 API 以只读方式打开。
 
-在左侧「OpenCode 来源」选择「自定义 SQLite」，填入数据库的绝对路径或 `~/` 路径。侧栏会自动显示最近更新的 5 条会话，点击即可打开。也可以直接输入 ID，或点「浏览会话」，按标题或 ID 搜索更多记录。导入后可在浏览器历史里重新打开。从不同自定义数据库导入的同一 ID 会分别保存。
+侧栏的「历史」显示已导入记录，「数据库」用于浏览和导入 OpenCode 会话。「数据库」标签显示所选来源最近更新的 5 条会话。选择「自定义 SQLite」时，填入数据库的绝对路径或 `~/` 路径。也可以直接输入 ID，或点「浏览会话」，按标题或 ID 搜索更多记录。导入后可在「历史」重新打开。从不同自定义数据库导入的同一 ID 会分别保存。
+
+「历史数据库地址」保存在当前浏览器中，最多显示最近 12 个地址。打开「自定义 SQLite」时会带出上次使用的地址，也可以从下拉列表换用其他地址。
 
 「默认 OpenCode」的数据库路径为 `~/.local/share/opencode/opencode.db`。如果设置了 `XDG_DATA_HOME`，则使用该目录下的 `opencode/opencode.db`。也可以在启动 API 时设置 `OPENCODE_DB_PATH` 来指定默认数据库，使按 ID 读取和浏览都直接使用该数据库。
 

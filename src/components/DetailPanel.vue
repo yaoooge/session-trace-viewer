@@ -5,12 +5,18 @@ import TokenBreakdown from './TokenBreakdown.vue'
 import type { TraceStep } from '@/types'
 
 const props = defineProps<{ step?: TraceStep }>()
-defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: [] }>()
 
+const dialog = ref<HTMLDialogElement>()
 const activeTab = ref<'content' | 'input' | 'output' | 'tokens'>('content')
 const copied = ref(false)
 
-watch(() => props.step?.id, () => { activeTab.value = 'content' })
+watch(() => props.step, (step) => {
+  activeTab.value = 'content'
+  copied.value = false
+  if (step && !dialog.value?.open) dialog.value?.showModal()
+  else if (!step && dialog.value?.open) dialog.value.close()
+}, { flush: 'post' })
 
 const displayValue = computed(() => {
   if (!props.step) return ''
@@ -34,16 +40,22 @@ function duration(value?: number) {
   if (value === undefined) return '未提供'
   return value < 1000 ? `${value.toFixed(0)} ms` : `${(value / 1000).toFixed(2)} s`
 }
+
+function closeFromBackdrop(event: MouseEvent) {
+  const bounds = dialog.value?.getBoundingClientRect()
+  if (bounds && (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom)) dialog.value?.close()
+}
 </script>
 
 <template>
-  <aside v-if="step" class="detail-panel">
-    <header class="detail-header">
+  <dialog ref="dialog" class="workspace-drawer detail-drawer" aria-labelledby="detail-drawer-heading" @close="emit('close')" @click.self="closeFromBackdrop">
+    <template v-if="step">
+    <header class="drawer-heading">
       <div>
         <p class="eyebrow">PART {{ String(step.index).padStart(3, '0') }}</p>
-        <h2>{{ step.title || step.toolName || step.label }}</h2>
+        <h2 id="detail-drawer-heading">{{ step.title || step.toolName || step.label }}</h2>
       </div>
-      <button class="icon-button" title="关闭详情" @click="$emit('close')"><X :size="18" /></button>
+      <button class="table-icon" type="button" title="关闭详情" aria-label="关闭详情" @click="dialog?.close()"><X :size="18" /></button>
     </header>
 
     <div class="detail-meta">
@@ -53,7 +65,7 @@ function duration(value?: number) {
       <span v-if="step.callId"><Hash :size="14" /> {{ step.callId }}</span>
     </div>
 
-    <nav class="detail-tabs">
+    <nav class="drawer-tabs detail-tabs" aria-label="步骤数据">
       <button :class="{ active: activeTab === 'content' }" @click="activeTab = 'content'"><Braces :size="14" /> 内容</button>
       <button :class="{ active: activeTab === 'input' }" @click="activeTab = 'input'"><FileInput :size="14" /> 输入</button>
       <button :class="{ active: activeTab === 'output' }" @click="activeTab = 'output'"><FileOutput :size="14" /> 输出</button>
@@ -67,5 +79,6 @@ function duration(value?: number) {
         <pre>{{ displayValue }}</pre>
       </template>
     </div>
-  </aside>
+    </template>
+  </dialog>
 </template>

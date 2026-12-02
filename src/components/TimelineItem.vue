@@ -12,6 +12,7 @@ import {
   UserRound,
   Wrench,
 } from 'lucide-vue-next'
+import { isFailedStep } from '@/model/traceSteps'
 import type { TraceStep } from '@/types'
 
 const props = defineProps<{
@@ -34,7 +35,7 @@ const icon = computed(() => {
   return CircleDot
 })
 
-const failed = computed(() => /fail|error|reject/i.test(props.step.status ?? ''))
+const failed = computed(() => isFailedStep(props.step))
 const durationWidth = computed(() => {
   if (props.step.durationMs === undefined || !props.maxDuration) return 0
   return Math.max(3, (props.step.durationMs / props.maxDuration) * 100)

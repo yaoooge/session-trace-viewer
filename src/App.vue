@@ -1,22 +1,23 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import {
-  AlertTriangle,
+  ArrowLeft,
   CalendarClock,
   ChevronDown,
+  ChevronRight,
   ChevronsDown,
   ChevronsUp,
   FileUp,
+  FileJson2,
+  FileText,
   Filter,
-  Github,
   Info,
-  RotateCcw,
+  PanelsTopLeft,
   Search,
-  SlidersHorizontal,
-  Sparkles,
+  Workflow,
   X,
 } from 'lucide-vue-next'
-import UploadPanel from '@/components/UploadPanel.vue'
+import ImportDrawer from '@/components/ImportDrawer.vue'
 import StatsGrid from '@/components/StatsGrid.vue'
 import TimelineItem from '@/components/TimelineItem.vue'
 import StepGroup from '@/components/StepGroup.vue'
@@ -24,11 +25,15 @@ import StepSelectionSummary from '@/components/StepSelectionSummary.vue'
 import TaskPhase from '@/components/TaskPhase.vue'
 import DetailPanel from '@/components/DetailPanel.vue'
 import SessionLibrary from '@/components/SessionLibrary.vue'
+import SessionHistory from '@/components/SessionHistory.vue'
+import SessionComparison from '@/components/SessionComparison.vue'
 import TokenBreakdown from '@/components/TokenBreakdown.vue'
 import { fetchSessionById, type SessionDatabaseSource } from '@/api/sessionApi'
 import { parseSession } from '@/parser/sessionParser'
 import { countTraceSteps, groupTraceSteps, isExecutionStepGroup, summarizeTraceStepGroups } from '@/model/stepGroups'
 import { buildTaskPhases, taskPhaseForStep } from '@/model/taskPhases'
+import { comparisonLimit, summarizeSession, type ToolMetric } from '@/model/sessionComparison'
+import { isFailedStep, toolKey } from '@/model/traceSteps'
 import { deleteStoredSession, listStoredSessions, saveStoredSession } from '@/storage/sessionStore'
 import type { TraceTaskPhase } from '@/model/taskPhases'
 import type { SessionTrace, StepType, StoredSession, TraceStep, TraceStepGroup } from '@/types'
@@ -39,6 +44,8 @@ const query = ref('')
 const selectedTypes = ref<StepType[]>([])
 const onlyFailed = ref(false)
 const error = ref('')
+const importOpen = ref(false)
+const historyLoading = ref(true)
 const loading = ref(false)
 const sessionIdLoading = ref(false)
 const sessionIdError = ref('')
@@ -46,8 +53,34 @@ const filterOpen = ref(false)
 const storedSessions = ref<StoredSession[]>([])
 const activeSessionId = ref<string>()
 const collapsedGroupIds = ref<Set<string>>(new Set())
-const collapsedTaskPhaseIds = ref<Set<string>>(new Set())
+const expandedTaskPhaseIds = ref<Set<string>>(new Set())
 const selectedGroupIds = ref<Set<string>>(new Set())
+const comparisonIds = ref<string[]>([])
+const comparisonBaselineId = ref<string>()
+const comparisonToolMetric = ref<ToolMetric>('calls')
+const comparisonOpen = ref(false)
+const fromComparison = ref(false)
+const timelineTool = ref<string | null>()
+const timelineHeading = ref<HTMLElement>()
+const traceHeading = ref<HTMLElement>()
+const removeDialog = ref<HTMLDialogElement>()
+const pendingRemoval = ref<StoredSession>()
+const removing = ref(false)
+const importedPaths = computed(() => storedSessions.value.flatMap(({ databasePath }) => databasePath ? [databasePath] : []))
+const traceFormat = computed(() => {
+  if (trace.value?.format === 'opencode-json') return 'OpenCode JSON'
+  if (trace.value?.format === 'harmonybot-markdown') return 'HarmonyBot Markdown'
+  return 'JSON'
+})
+
+const comparisonSessions = computed(() => {
+  if (!comparisonOpen.value) return []
+  const byId = new Map(storedSessions.value.map((session) => [session.id, session]))
+  return comparisonIds.value.flatMap((id) => {
+    const session = byId.get(id)
+    return session ? [summarizeSession(session)] : []
+  })
+})
 
 const formattedSessionStart = computed(() => {
   const startedAtMs = trace.value?.metadata.startedAtMs
@@ -79,7 +112,8 @@ const filteredSteps = computed(() => {
   const normalizedQuery = query.value.trim().toLowerCase()
   return trace.value.steps.filter((step) => {
     if (selectedTypes.value.length && !selectedTypes.value.includes(step.type)) return false
-    if (onlyFailed.value && !/fail|error|reject/i.test(step.status ?? '')) return false
+    if (onlyFailed.value && !isFailedStep(step)) return false
+    if (timelineTool.value !== undefined && (step.type !== 'tool' || toolKey(step) !== timelineTool.value)) return false
     return !normalizedQuery || step.searchText.includes(normalizedQuery)
   })
 })
@@ -120,7 +154,7 @@ const allGroupsCollapsed = computed(() =>
 )
 const allTaskPhasesCollapsed = computed(() =>
   visibleTaskPhases.value.length > 0
-  && visibleTaskPhases.value.every(({ phase }) => collapsedTaskPhaseIds.value.has(phase.id)),
+  && visibleTaskPhases.value.every(({ phase }) => !expandedTaskPhaseIds.value.has(phase.id)),
 )
 
 const typeCounts = computed(() => {
@@ -160,15 +194,7 @@ async function loadContent(content: string, fileName: string, size: number, pref
     databasePath,
   })
   storedSessions.value = await listStoredSessions()
-  trace.value = parsed
-  activeSessionId.value = id
-  selectedStep.value = undefined
-  query.value = ''
-  selectedTypes.value = []
-  onlyFailed.value = false
-  collapsedGroupIds.value = defaultCollapsedGroups(trace.value.steps)
-  collapsedTaskPhaseIds.value = new Set()
-  selectedGroupIds.value = new Set()
+  showTrace(parsed, id)
 }
 
 async function loadSessionId(sessionId: string, database?: SessionDatabaseSource) {
@@ -195,20 +221,75 @@ async function contentId(content: string) {
 
 function openStored(session: StoredSession) {
   try {
-    trace.value = parseSession(session.content, session.fileName)
-    trace.value.title = session.title
-    selectedStep.value = undefined
-    activeSessionId.value = session.id
-    query.value = ''
-    selectedTypes.value = []
-    onlyFailed.value = false
-    collapsedGroupIds.value = defaultCollapsedGroups(trace.value.steps)
-    collapsedTaskPhaseIds.value = new Set()
-    selectedGroupIds.value = new Set()
-    error.value = ''
+    const parsed = parseSession(session.content, session.fileName)
+    parsed.title = session.title
+    showTrace(parsed, session.id)
+    return true
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
+    return false
   }
+}
+
+function showTrace(parsed: SessionTrace, id: string) {
+  importOpen.value = false
+  comparisonOpen.value = false
+  fromComparison.value = false
+  activeSessionId.value = id
+  trace.value = parsed
+  selectedStep.value = undefined
+  query.value = ''
+  selectedTypes.value = []
+  onlyFailed.value = false
+  timelineTool.value = undefined
+  filterOpen.value = false
+  collapsedGroupIds.value = defaultCollapsedGroups(parsed.steps)
+  expandedTaskPhaseIds.value = new Set()
+  selectedGroupIds.value = new Set()
+  error.value = ''
+  void nextTick(() => {
+    traceHeading.value?.focus({ preventScroll: true })
+    window.scrollTo(0, 0)
+  })
+}
+
+function removeComparisonSelection(id: string) {
+  comparisonIds.value = comparisonIds.value.filter((selected) => selected !== id)
+  if (comparisonBaselineId.value === id) comparisonBaselineId.value = comparisonIds.value[0]
+}
+
+function toggleComparisonSelection(id: string) {
+  if (comparisonIds.value.includes(id)) {
+    removeComparisonSelection(id)
+  } else if (comparisonIds.value.length < comparisonLimit) {
+    comparisonIds.value = [...comparisonIds.value, id]
+    comparisonBaselineId.value ??= id
+  }
+}
+
+async function openComparison() {
+  if (comparisonIds.value.length < 2) return
+  selectedStep.value = undefined
+  comparisonOpen.value = true
+  error.value = ''
+  await nextTick()
+  const heading = document.getElementById('session-comparison-heading')
+  heading?.focus({ preventScroll: true })
+  heading?.scrollIntoView({ block: 'start' })
+}
+
+async function openComparedTimeline(session: StoredSession, tool?: string | null, failedOnly = false) {
+  if (!openStored(session)) return
+  fromComparison.value = true
+  timelineTool.value = tool
+  onlyFailed.value = failedOnly
+  if (tool !== undefined) {
+    collapsedGroupIds.value = new Set()
+    expandVisibleTaskPhases()
+  }
+  await nextTick()
+  timelineHeading.value?.focus({ preventScroll: true })
+  timelineHeading.value?.scrollIntoView({ block: 'start' })
 }
 
 async function renameStored(session: StoredSession, title: string) {
@@ -225,15 +306,33 @@ async function renameStored(session: StoredSession, title: string) {
   }
 }
 
-async function removeStored(session: StoredSession) {
-  if (!window.confirm(`从本地历史中删除“${session.title}”？原始文件不会被删除。`)) return
-  await deleteStoredSession(session.id)
-  storedSessions.value = await listStoredSessions()
-  if (activeSessionId.value === session.id) {
-    trace.value = undefined
-    selectedStep.value = undefined
-    selectedGroupIds.value = new Set()
-    activeSessionId.value = undefined
+function requestRemoval(session: StoredSession) {
+  pendingRemoval.value = session
+  removeDialog.value?.showModal()
+}
+
+async function removeStored() {
+  const session = pendingRemoval.value
+  if (!session || removing.value) return
+  removing.value = true
+  try {
+    await deleteStoredSession(session.id)
+    storedSessions.value = await listStoredSessions()
+    removeComparisonSelection(session.id)
+    removeDialog.value?.close()
+    if (activeSessionId.value === session.id) {
+      if (comparisonOpen.value) {
+        trace.value = undefined
+        activeSessionId.value = undefined
+      } else {
+        await backToHistory()
+      }
+    }
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+    removeDialog.value?.close()
+  } finally {
+    removing.value = false
   }
 }
 
@@ -243,12 +342,23 @@ function toggleType(type: StepType) {
     : [...selectedTypes.value, type]
 }
 
-function reset() {
+async function backToHistory() {
+  comparisonOpen.value = false
+  fromComparison.value = false
   trace.value = undefined
   selectedStep.value = undefined
   selectedGroupIds.value = new Set()
   error.value = ''
   activeSessionId.value = undefined
+  await nextTick()
+  document.getElementById('history-heading')?.focus({ preventScroll: true })
+  window.scrollTo(0, 0)
+}
+
+function openImport() {
+  error.value = ''
+  sessionIdError.value = ''
+  importOpen.value = true
 }
 
 function selectStep(step: TraceStep) {
@@ -267,10 +377,10 @@ function toggleGroup(group: TraceStepGroup) {
 }
 
 function toggleTaskPhase(phase: TraceTaskPhase) {
-  const next = new Set(collapsedTaskPhaseIds.value)
+  const next = new Set(expandedTaskPhaseIds.value)
   if (next.has(phase.id)) next.delete(phase.id)
   else next.add(phase.id)
-  collapsedTaskPhaseIds.value = next
+  expandedTaskPhaseIds.value = next
 }
 
 function toggleGroupSelection(group: TraceStepGroup) {
@@ -285,15 +395,29 @@ function clearGroupSelection() {
 }
 
 function toggleAllGroups() {
-  collapsedGroupIds.value = allGroupsCollapsed.value
-    ? new Set()
-    : new Set(visibleGroups.value.map(({ group }) => group.id))
+  if (allGroupsCollapsed.value) {
+    collapsedGroupIds.value = new Set()
+    expandVisibleTaskPhases()
+  } else {
+    collapsedGroupIds.value = new Set(visibleGroups.value.map(({ group }) => group.id))
+  }
+}
+
+function expandVisibleTaskPhases() {
+  expandedTaskPhaseIds.value = new Set([
+    ...expandedTaskPhaseIds.value,
+    ...visibleTaskPhases.value.map(({ phase }) => phase.id),
+  ])
 }
 
 function toggleAllTaskPhases() {
-  collapsedTaskPhaseIds.value = allTaskPhasesCollapsed.value
-    ? new Set()
-    : new Set(visibleTaskPhases.value.map(({ phase }) => phase.id))
+  if (allTaskPhasesCollapsed.value) {
+    expandVisibleTaskPhases()
+    return
+  }
+  const next = new Set(expandedTaskPhaseIds.value)
+  for (const { phase } of visibleTaskPhases.value) next.delete(phase.id)
+  expandedTaskPhaseIds.value = next
 }
 
 onMounted(async () => {
@@ -313,72 +437,88 @@ onMounted(async () => {
     storedSessions.value = normalized
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    historyLoading.value = false
   }
 })
 </script>
 
 <template>
-  <div class="app-shell has-library" :class="{ 'has-detail': selectedStep }">
+  <div class="app-shell has-library">
     <header class="app-header">
       <div class="brand-block">
-        <div class="brand-mark"><Sparkles :size="20" /></div>
-        <div>
-          <h1>Session Trace Viewer</h1>
-          <p>把 agent 的执行过程，从长文本还原成可审计轨迹</p>
-        </div>
+        <div class="brand-mark"><Workflow :size="20" /></div>
+        <h1>Session Trace Viewer</h1>
       </div>
+      <nav class="workspace-crumbs" aria-label="当前位置">
+        <PanelsTopLeft :size="14" /><span>工作区</span><ChevronRight :size="13" />
+        <template v-if="comparisonOpen || trace">
+          <button type="button" @click="backToHistory">会话历史</button><ChevronRight :size="13" />
+          <strong aria-current="page">{{ comparisonOpen ? '会话对比' : '会话概览' }}</strong>
+        </template>
+        <strong v-else aria-current="page">会话历史</strong>
+      </nav>
       <div class="header-actions">
-        <span class="local-badge"><i /> LOCAL ONLY</span>
-        <a href="https://github.com" target="_blank" rel="noreferrer" title="项目说明"><Github :size="18" /></a>
+        <span class="local-badge"><i /> 本地</span>
       </div>
     </header>
 
     <SessionLibrary
       :sessions="storedSessions"
-      :active-id="activeSessionId"
+      :active-id="comparisonOpen ? undefined : activeSessionId"
+      :comparison-ids="comparisonIds"
+      :comparison-open="comparisonOpen"
       :session-id-loading="sessionIdLoading"
       :session-id-error="sessionIdError"
       @open="openStored"
       @rename="renameStored"
-      @remove="removeStored"
+      @remove="requestRemoval"
       @file="loadFile"
       @session-id="loadSessionId"
+      @compare="openComparison"
+      @toggle-comparison="toggleComparisonSelection"
     />
 
-    <main v-if="!trace" class="welcome-view">
-      <div class="hero-copy">
-        <p class="eyebrow">AGENT OBSERVABILITY · WITHOUT THE CLOUD</p>
-        <h2>每一个 step，<br /><em>都应该看得清。</em></h2>
-        <p>上传 HarmonyBot Markdown 或 OpenCode JSON。在本地查看工具调用、推理、耗时、Token 与异常，不上传任何会话内容。</p>
-      </div>
-      <UploadPanel @file="loadFile" />
-      <div v-if="loading" class="notice"><span class="spinner" /> 正在解析会话…</div>
-      <div v-if="error" class="notice error"><AlertTriangle :size="16" /> {{ error }}</div>
-      <div class="capability-strip">
-        <span><b>01</b> 步骤时间线</span>
-        <span><b>02</b> 工具输入输出</span>
-        <span><b>03</b> Token 分解</span>
-        <span><b>04</b> 本地隐私</span>
-      </div>
-    </main>
+    <main class="workspace">
+    <SessionHistory
+      v-show="!comparisonOpen && !trace"
+      :sessions="storedSessions"
+      :comparison-ids="comparisonIds"
+      :loading="historyLoading"
+      :error="importOpen ? '' : error"
+      @open="openStored"
+      @rename="renameStored"
+      @remove="requestRemoval"
+      @toggle-comparison="toggleComparisonSelection"
+      @compare="openComparison"
+      @import="openImport"
+    />
+    <SessionComparison
+      v-if="comparisonOpen"
+      v-model:baseline-id="comparisonBaselineId"
+      v-model:tool-metric="comparisonToolMetric"
+      :sessions="comparisonSessions"
+      :error="error"
+      @close="backToHistory"
+      @open-timeline="openComparedTimeline"
+    />
 
-    <template v-else>
+    <template v-else-if="trace">
       <section class="workspace-header">
+        <span class="file-icon"><component :is="trace.format === 'harmonybot-markdown' ? FileText : FileJson2" :size="20" /></span>
         <div class="file-heading">
-          <p class="eyebrow">{{ trace.format.replaceAll('-', ' ') }}</p>
-          <h2>{{ trace.title }}</h2>
-          <p>{{ trace.fileName }}<span v-if="trace.metadata.model"> · {{ trace.metadata.provider }}/{{ trace.metadata.model }}</span></p>
+          <h2 ref="traceHeading" tabindex="-1">{{ trace.title }}</h2>
+          <p class="session-meta"><span>{{ traceFormat }}</span><span>{{ trace.fileName }}</span><span v-if="trace.metadata.model">{{ [trace.metadata.provider, trace.metadata.model].filter(Boolean).join('/') }}</span><span v-if="formattedSessionStart"><CalendarClock :size="13" /> {{ formattedSessionStart }}</span></p>
         </div>
-        <div class="workspace-aside">
-          <p v-if="formattedSessionStart" class="session-start"><CalendarClock :size="14" /> 开始时间 {{ formattedSessionStart }}</p>
-          <div class="workspace-actions">
-            <label class="button secondary"><FileUp :size="15" /> 更换文件<input class="sr-only" type="file" accept=".md,.markdown,.json" @change="loadFile(($event.target as HTMLInputElement).files?.[0] as File)" /></label>
-            <button class="button ghost" @click="reset"><RotateCcw :size="15" /> 返回</button>
-          </div>
+        <div class="workspace-actions">
+            <button v-if="fromComparison && comparisonIds.length >= 2" class="button secondary" @click="openComparison"><ArrowLeft :size="15" /> 返回对比</button>
+            <button v-else class="button secondary" @click="backToHistory"><ArrowLeft :size="15" /> 返回历史</button>
+            <button class="button primary" type="button" @click="openImport"><FileUp :size="15" /> 导入会话</button>
         </div>
       </section>
 
       <section class="dashboard">
+        <p v-if="error && !importOpen" class="notice error" role="alert">{{ error }}</p>
         <StatsGrid :trace="trace" />
 
         <div v-if="trace.warnings.length" class="warning-stack">
@@ -390,11 +530,11 @@ onMounted(async () => {
 
         <section class="overview-grid">
           <article class="panel token-overview">
-            <div class="panel-heading"><div><p class="eyebrow">USAGE</p><h3>Token 构成</h3></div><span>{{ trace.tokens.source === 'reported' ? '来源：原始数据' : '来源：不可用' }}</span></div>
+            <div class="panel-heading"><h3>Token 构成</h3><span v-if="trace.tokens.source === 'reported'">原始数据</span></div>
             <TokenBreakdown :usage="trace.tokens" />
           </article>
           <article class="panel type-overview">
-            <div class="panel-heading"><div><p class="eyebrow">PART COMPOSITION</p><h3>STEP 内容构成</h3></div><SlidersHorizontal :size="17" /></div>
+            <div class="panel-heading"><h3>STEP 内容构成</h3><span>共 {{ trace.steps.length.toLocaleString('zh-CN') }} 个 PART</span></div>
             <div class="type-bars">
               <div v-for="option in typeOptions.filter((item) => typeCounts.get(item.value))" :key="option.value">
                 <span>{{ option.label }}</span>
@@ -408,8 +548,7 @@ onMounted(async () => {
         <section class="trace-panel panel">
           <div class="trace-toolbar">
             <div>
-              <p class="eyebrow">EXECUTION TRACE</p>
-              <h3>执行时间线 <span>{{ visibleTraceStepCount }} / {{ totalTraceStepCount }} STEP</span></h3>
+              <h3 ref="timelineHeading" tabindex="-1" class="timeline-heading">执行时间线 <span>{{ visibleTraceStepCount }} / {{ totalTraceStepCount }} STEP</span></h3>
             </div>
             <div class="toolbar-controls">
               <button v-if="taskPhases.length" class="button secondary group-toggle" @click="toggleAllTaskPhases">
@@ -422,29 +561,32 @@ onMounted(async () => {
                 <ChevronsUp v-else :size="15" />
                 {{ allGroupsCollapsed ? '全部 STEP 展开' : '全部 STEP 折叠' }}
               </button>
-              <label class="search-box"><Search :size="15" /><input v-model="query" placeholder="搜索命令、文件、输出…" /><button v-if="query" @click="query = ''"><X :size="13" /></button></label>
+              <label class="search-box"><Search :size="15" /><input v-model="query" type="search" aria-label="搜索命令、文件或输出" placeholder="搜索命令、文件或输出" /><button v-if="query" aria-label="清空搜索" @click="query = ''"><X :size="13" /></button></label>
+              <button class="button secondary" :class="{ active: onlyFailed }" :aria-pressed="onlyFailed" type="button" @click="onlyFailed = !onlyFailed">仅异常</button>
               <div class="filter-wrap">
-                <button class="button secondary" :class="{ active: selectedTypes.length || onlyFailed }" @click="filterOpen = !filterOpen"><Filter :size="15" /> 筛选 <span v-if="selectedTypes.length">{{ selectedTypes.length }}</span></button>
+                <button class="button secondary" :class="{ active: selectedTypes.length || onlyFailed || timelineTool !== undefined }" @click="filterOpen = !filterOpen"><Filter :size="15" /> 筛选 <span v-if="selectedTypes.length">{{ selectedTypes.length }}</span></button>
                 <div v-if="filterOpen" class="filter-popover">
                   <p>步骤类型</p>
                   <div class="filter-chips">
                     <button v-for="option in typeOptions" :key="option.value" :class="{ active: selectedTypes.includes(option.value) }" @click="toggleType(option.value)">{{ option.label }} <span>{{ typeCounts.get(option.value) ?? 0 }}</span></button>
                   </div>
-                  <label class="switch-row"><span>只看失败或异常</span><input v-model="onlyFailed" type="checkbox" /><i /></label>
                 </div>
               </div>
             </div>
           </div>
 
+          <div v-if="timelineTool !== undefined" class="timeline-tool-filter">
+            <span>工具 · <strong>{{ timelineTool ?? '未命名工具' }}</strong><template v-if="onlyFailed"> · 仅异常</template></span>
+            <button type="button" class="button secondary" @click="timelineTool = undefined; onlyFailed = false"><X :size="14" /> 清除工具筛选</button>
+          </div>
           <StepSelectionSummary v-if="selectedGroupSummary.stepCount" :summary="selectedGroupSummary" @clear="clearGroupSelection" />
-          <div class="timeline-legend"><span>STEP</span><span>TYPE & CONTENT</span><span>DURATION</span></div>
           <div v-if="visibleGroups.length" class="timeline-list" :class="{ 'has-task-phases': taskPhases.length }">
             <template v-if="taskPhases.length">
               <TaskPhase
                 v-for="entry in visibleTaskPhases"
                 :key="entry.phase.id"
                 :phase="entry.phase"
-                :collapsed="collapsedTaskPhaseIds.has(entry.phase.id)"
+                :collapsed="!expandedTaskPhaseIds.has(entry.phase.id)"
                 :visible-step-count="entry.visibleStepCount"
                 :total-step-count="entry.totalStepCount"
                 @toggle="toggleTaskPhase"
@@ -484,7 +626,14 @@ onMounted(async () => {
         </section>
       </section>
     </template>
+    </main>
 
     <DetailPanel :step="selectedStep" @close="selectedStep = undefined" />
+    <ImportDrawer v-model="importOpen" :file-busy="loading" :database-busy="sessionIdLoading" :file-error="error" :database-error="sessionIdError" :imported-paths="importedPaths" @file="loadFile" @session-id="loadSessionId" />
+    <dialog ref="removeDialog" class="workspace-modal" aria-labelledby="remove-heading" @close="pendingRemoval = undefined" @cancel="removing && $event.preventDefault()">
+      <header class="drawer-heading"><h2 id="remove-heading">移除会话</h2></header>
+      <p class="drawer-body">从本地历史中移除「{{ pendingRemoval?.title }}」。原始文件会保留。</p>
+      <footer class="drawer-footer"><button class="button secondary" type="button" :disabled="removing" autofocus @click="removeDialog?.close()">取消</button><button class="button danger" type="button" :disabled="removing" @click="removeStored">移除会话</button></footer>
+    </dialog>
   </div>
 </template>

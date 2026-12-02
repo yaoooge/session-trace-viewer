@@ -16,6 +16,7 @@
     "test": "node ./node_modules/vitest/vitest.mjs run"
   },
   "dependencies": {
+    "echarts": "^6.1.0",
     "lucide-vue-next": "^0.468.0",
     "tsx": "^4.23.9",
     "vue": "^3.5.13"

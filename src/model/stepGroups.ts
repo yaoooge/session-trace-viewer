@@ -1,5 +1,6 @@
 import type { TraceStep, TraceStepGroup } from '@/types'
 import { sumStepDurations, sumTokens } from '@/parser/utils'
+import { isFailedStep } from '@/model/traceSteps'
 
 export interface StepGroupSummary {
   stepCount: number
@@ -95,7 +96,7 @@ export function summarizeTraceStepGroups(groups: TraceStepGroup[]): StepGroupSum
     partCount: parts.length,
     durationMs: durations.length ? durations.reduce((total, duration) => total + duration, 0) : undefined,
     toolCount: groups.reduce((total, group) => total + group.toolCount, 0),
-    failedCount: parts.filter((step) => /fail|error|reject/i.test(step.status ?? '')).length,
+    failedCount: parts.filter(isFailedStep).length,
     tokens: sumTokens(groups.map((group) => group.tokens)),
   }
 }

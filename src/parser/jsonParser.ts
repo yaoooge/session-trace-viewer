@@ -74,7 +74,7 @@ function collectParts(root: unknown, messages: Record<string, unknown>[]): Array
   }
   const rootRecord = asRecord(root)
   const standalone = rootRecord?.parts ?? rootRecord?.part
-  if (Array.isArray(standalone)) {
+  if (Array.isArray(standalone) && rootRecord && !messages.includes(rootRecord)) {
     for (const rawPart of standalone) {
       const part = asRecord(unwrap(rawPart))
       if (part) result.push({ part })

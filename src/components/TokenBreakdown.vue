@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { tokenColors } from '@/format/chartColors'
 import type { TokenUsage } from '@/types'
 
 const props = defineProps<{ usage: TokenUsage }>()
 
 const items = computed(() => [
-  { label: 'Input', value: props.usage.input, color: '#5b8def' },
-  { label: 'Output', value: props.usage.output, color: '#9d7bea' },
-  { label: 'Reasoning', value: props.usage.reasoning, color: '#f0a84b' },
-  { label: 'Cache read', value: props.usage.cacheRead, color: '#40b891' },
-  { label: 'Cache write', value: props.usage.cacheWrite, color: '#ef6b73' },
+  { label: '输入', value: props.usage.input, color: tokenColors[0] },
+  { label: '输出', value: props.usage.output, color: tokenColors[1] },
+  { label: '推理', value: props.usage.reasoning, color: tokenColors[2] },
+  { label: '缓存读取', value: props.usage.cacheRead, color: tokenColors[3] },
+  { label: '缓存写入', value: props.usage.cacheWrite, color: tokenColors[4] },
 ])
 
 const maximum = computed(() => Math.max(1, ...items.value.map((item) => item.value ?? 0)))
