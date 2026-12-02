@@ -193,6 +193,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .trace-toolbar { padding: 10px 16px 8px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--line); gap: 8px; }
 .trace-toolbar h3 { margin: 0; font-size: 15px; }.trace-toolbar h3 span { color: #969da8; font: 400 10px var(--mono); margin-left: 6px; }
 .toolbar-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.timeline-view-switch { display: flex; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: #f1f3f8; }
+.timeline-view-switch button { min-height: 28px; padding: 0 9px; border: 0; border-radius: 5px; background: none; color: var(--muted); font-size: 12px; white-space: nowrap; cursor: pointer; }
+.timeline-view-switch button[aria-pressed="true"] { background: #fff; color: #2e5abb; box-shadow: 0 1px 2px #152b5621; }
 .search-box { width: min(280px, 24vw); height: 34px; border-radius: 8px; border: 1px solid var(--line); background: #fff; display: flex; align-items: center; gap: 7px; padding: 0 10px; color: var(--muted); }
 .search-box:focus-within { border-color: #9bb3ec; background: #fff; box-shadow: 0 0 0 3px #3f72e812; }
 .search-box input { min-width: 0; flex: 1; border: 0; outline: 0; background: transparent; font-size: 12px; color: var(--ink); }

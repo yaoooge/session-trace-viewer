@@ -28,10 +28,12 @@ import SessionLibrary from '@/components/SessionLibrary.vue'
 import SessionHistory from '@/components/SessionHistory.vue'
 import SessionComparison from '@/components/SessionComparison.vue'
 import TokenBreakdown from '@/components/TokenBreakdown.vue'
+import DurationTimeline from '@/components/DurationTimeline.vue'
 import { fetchSessionById, type SessionDatabaseSource } from '@/api/sessionApi'
 import { parseSession } from '@/parser/sessionParser'
 import { countTraceSteps, groupTraceSteps, isExecutionStepGroup, summarizeTraceStepGroups } from '@/model/stepGroups'
 import { buildTaskPhases, taskPhaseForStep } from '@/model/taskPhases'
+import { buildDurationTimeline } from '@/model/durationTimeline'
 import { comparisonLimit, summarizeSession, type ToolMetric } from '@/model/sessionComparison'
 import { isFailedStep, toolKey } from '@/model/traceSteps'
 import { deleteStoredSession, listStoredSessions, saveStoredSession } from '@/storage/sessionStore'
@@ -62,6 +64,7 @@ const comparisonOpen = ref(false)
 const fromComparison = ref(false)
 const timelineTool = ref<string | null>()
 const timelineHeading = ref<HTMLElement>()
+const timelineView = ref<'list' | 'duration'>('list')
 const traceHeading = ref<HTMLElement>()
 const removeDialog = ref<HTMLDialogElement>()
 const pendingRemoval = ref<StoredSession>()
@@ -124,6 +127,7 @@ const filteredStepIds = computed(() => new Set(filteredSteps.value.map((step) =>
 const visibleGroups = computed(() => stepGroups.value
   .map((group) => ({ group, steps: group.steps.filter((step) => filteredStepIds.value.has(step.id)) }))
   .filter((entry) => entry.steps.length))
+const visibleGroupIds = computed(() => new Set(visibleGroups.value.map(({ group }) => group.id)))
 const usesExecutionStepGroups = computed(() => stepGroups.value.some(isExecutionStepGroup))
 const totalTraceStepCount = computed(() => countTraceSteps(trace.value?.steps ?? []))
 const visibleTraceStepCount = computed(() => usesExecutionStepGroups.value
@@ -132,6 +136,9 @@ const visibleTraceStepCount = computed(() => usesExecutionStepGroups.value
 const selectedGroups = computed(() => stepGroups.value.filter((group) => selectedGroupIds.value.has(group.id) && isExecutionStepGroup(group)))
 const selectedGroupSummary = computed(() => summarizeTraceStepGroups(selectedGroups.value))
 const taskPhases = computed(() => buildTaskPhases(trace.value?.steps ?? []))
+const durationTimeline = computed(() => buildDurationTimeline(
+  stepGroups.value, taskPhases.value, trace.value?.metadata ?? { durationSource: 'missing' },
+))
 const visibleTaskPhases = computed(() => taskPhases.value.flatMap((phase) => {
   const allEntries = stepGroups.value.filter((group) => {
     const lastStep = group.steps.at(-1)
@@ -242,6 +249,7 @@ function showTrace(parsed: SessionTrace, id: string) {
   selectedTypes.value = []
   onlyFailed.value = false
   timelineTool.value = undefined
+  timelineView.value = 'list'
   filterOpen.value = false
   collapsedGroupIds.value = defaultCollapsedGroups(parsed.steps)
   expandedTaskPhaseIds.value = new Set()
@@ -519,7 +527,7 @@ onMounted(async () => {
 
       <section class="dashboard">
         <p v-if="error && !importOpen" class="notice error" role="alert">{{ error }}</p>
-        <StatsGrid :trace="trace" />
+        <StatsGrid :trace="trace" :duration-breakdown="durationTimeline.breakdown" />
 
         <div v-if="trace.warnings.length" class="warning-stack">
           <details open>
@@ -551,12 +559,16 @@ onMounted(async () => {
               <h3 ref="timelineHeading" tabindex="-1" class="timeline-heading">执行时间线 <span>{{ visibleTraceStepCount }} / {{ totalTraceStepCount }} STEP</span></h3>
             </div>
             <div class="toolbar-controls">
-              <button v-if="taskPhases.length" class="button secondary group-toggle" @click="toggleAllTaskPhases">
+              <div class="timeline-view-switch" role="group" aria-label="时间线视图">
+                <button type="button" :aria-pressed="timelineView === 'list'" @click="timelineView = 'list'">列表</button>
+                <button type="button" :aria-pressed="timelineView === 'duration'" @click="timelineView = 'duration'">耗时图</button>
+              </div>
+              <button v-if="timelineView === 'list' && taskPhases.length" class="button secondary group-toggle" @click="toggleAllTaskPhases">
                 <ChevronsDown v-if="allTaskPhasesCollapsed" :size="15" />
                 <ChevronsUp v-else :size="15" />
                 {{ allTaskPhasesCollapsed ? '全部 Task 展开' : '全部 Task 折叠' }}
               </button>
-              <button class="button secondary group-toggle" @click="toggleAllGroups">
+              <button v-if="timelineView === 'list'" class="button secondary group-toggle" @click="toggleAllGroups">
                 <ChevronsDown v-if="allGroupsCollapsed" :size="15" />
                 <ChevronsUp v-else :size="15" />
                 {{ allGroupsCollapsed ? '全部 STEP 展开' : '全部 STEP 折叠' }}
@@ -580,7 +592,8 @@ onMounted(async () => {
             <button type="button" class="button secondary" @click="timelineTool = undefined; onlyFailed = false"><X :size="14" /> 清除工具筛选</button>
           </div>
           <StepSelectionSummary v-if="selectedGroupSummary.stepCount" :summary="selectedGroupSummary" @clear="clearGroupSelection" />
-          <div v-if="visibleGroups.length" class="timeline-list" :class="{ 'has-task-phases': taskPhases.length }">
+          <DurationTimeline v-if="timelineView === 'duration'" :timeline="durationTimeline" :visible-ids="visibleGroupIds" :metadata="trace.metadata" />
+          <div v-else-if="visibleGroups.length" class="timeline-list" :class="{ 'has-task-phases': taskPhases.length }">
             <template v-if="taskPhases.length">
               <TaskPhase
                 v-for="entry in visibleTaskPhases"

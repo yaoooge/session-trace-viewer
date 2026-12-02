@@ -3,9 +3,10 @@ import { computed } from 'vue'
 import { Braces, Clock3, Coins, TriangleAlert, Wrench } from 'lucide-vue-next'
 import { countTraceSteps } from '@/model/stepGroups'
 import { isFailedStep } from '@/model/traceSteps'
+import type { DurationBreakdown } from '@/model/durationTimeline'
 import type { SessionTrace } from '@/types'
 
-const props = defineProps<{ trace: SessionTrace }>()
+const props = defineProps<{ trace: SessionTrace; durationBreakdown?: DurationBreakdown }>()
 
 const toolCount = computed(() => props.trace.steps.filter((step) => step.type === 'tool').length)
 const stepCount = computed(() => countTraceSteps(props.trace.steps))
@@ -42,7 +43,14 @@ const durationLabel = computed(() => {
   <div class="stats-grid panel" aria-label="会话关键指标">
     <article class="stat-card accent-amber">
       <span class="stat-icon"><Clock3 :size="17" /></span>
-      <div><span>总耗时</span><strong>{{ formatDuration(trace.metadata.durationMs) }}</strong><small>{{ durationLabel }}</small></div>
+      <div>
+        <span>总耗时</span><strong :title="durationLabel">{{ formatDuration(trace.metadata.durationMs) }}</strong>
+        <template v-if="durationBreakdown">
+          <small title="已完成的 OpenCode question 调用，按记录的起止时间统计">等待用户确认 {{ formatDuration(durationBreakdown.waitingMs) }}</small>
+          <small title="STEP 执行为有时间记录的 STEP 区间扣除确认等待，其他间隔为剩余墙钟时间">执行 {{ formatDuration(durationBreakdown.executionMs) }} · 其他 {{ formatDuration(durationBreakdown.otherMs) }}</small>
+        </template>
+        <small v-else>{{ durationLabel }}</small>
+      </div>
     </article>
     <article class="stat-card accent-green">
       <span class="stat-icon"><Coins :size="17" /></span>
