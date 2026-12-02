@@ -6,7 +6,11 @@ export default defineConfig({
   plugins: [vue()],
   server: {
     proxy: {
-      '/api': 'http://127.0.0.1:4174',
+      '/api': {
+        target: 'http://127.0.0.1:4174',
+        // The Session API compares the original browser Host and Origin.
+        changeOrigin: false,
+      },
     },
   },
   resolve: {

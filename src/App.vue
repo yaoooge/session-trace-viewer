@@ -25,7 +25,7 @@ import TaskPhase from '@/components/TaskPhase.vue'
 import DetailPanel from '@/components/DetailPanel.vue'
 import SessionLibrary from '@/components/SessionLibrary.vue'
 import TokenBreakdown from '@/components/TokenBreakdown.vue'
-import { fetchSessionById } from '@/api/sessionApi'
+import { fetchSessionById, type SessionDatabaseSource } from '@/api/sessionApi'
 import { parseSession } from '@/parser/sessionParser'
 import { countTraceSteps, groupTraceSteps, isExecutionStepGroup, summarizeTraceStepGroups } from '@/model/stepGroups'
 import { buildTaskPhases, taskPhaseForStep } from '@/model/taskPhases'
@@ -41,6 +41,7 @@ const onlyFailed = ref(false)
 const error = ref('')
 const loading = ref(false)
 const sessionIdLoading = ref(false)
+const sessionIdError = ref('')
 const filterOpen = ref(false)
 const storedSessions = ref<StoredSession[]>([])
 const activeSessionId = ref<string>()
@@ -129,7 +130,7 @@ const typeCounts = computed(() => {
 })
 
 async function loadFile(file: File) {
-  if (!file) return
+  if (!file || loading.value || sessionIdLoading.value) return
   loading.value = true
   error.value = ''
   try {
@@ -142,23 +143,25 @@ async function loadFile(file: File) {
   }
 }
 
-async function loadContent(content: string, fileName: string, size: number, preferredId?: string) {
-  trace.value = parseSession(content, fileName)
+async function loadContent(content: string, fileName: string, size: number, preferredId?: string, databasePath?: string) {
+  const parsed = parseSession(content, fileName)
   const id = preferredId ?? await contentId(content)
   const existingTitle = storedSessions.value.find((session) => session.id === id)?.title
-  if (existingTitle) trace.value.title = existingTitle
+  if (existingTitle) parsed.title = existingTitle
   await saveStoredSession({
     id,
     fileName,
-    title: trace.value.title,
-    format: trace.value.format,
+    title: parsed.title,
+    format: parsed.format,
     uploadedAt: Date.now(),
     size,
-    stepCount: countTraceSteps(trace.value.steps),
+    stepCount: countTraceSteps(parsed.steps),
     content,
+    databasePath,
   })
-  activeSessionId.value = id
   storedSessions.value = await listStoredSessions()
+  trace.value = parsed
+  activeSessionId.value = id
   selectedStep.value = undefined
   query.value = ''
   selectedTypes.value = []
@@ -168,14 +171,18 @@ async function loadContent(content: string, fileName: string, size: number, pref
   selectedGroupIds.value = new Set()
 }
 
-async function loadSessionId(sessionId: string) {
+async function loadSessionId(sessionId: string, database?: SessionDatabaseSource) {
+  if (loading.value || sessionIdLoading.value) return
   sessionIdLoading.value = true
   error.value = ''
+  sessionIdError.value = ''
   try {
-    const content = await fetchSessionById(sessionId)
-    await loadContent(content, `${sessionId}.json`, new Blob([content]).size, sessionId)
+    const { content, databasePath } = await fetchSessionById(sessionId, database)
+    const customPath = database?.path ? databasePath ?? database.path : undefined
+    const storedId = customPath ? `${sessionId}:${await contentId(customPath)}` : sessionId
+    await loadContent(content, `${sessionId}.json`, new Blob([content]).size, storedId, customPath)
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
+    sessionIdError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
     sessionIdLoading.value = false
   }
@@ -330,6 +337,7 @@ onMounted(async () => {
       :sessions="storedSessions"
       :active-id="activeSessionId"
       :session-id-loading="sessionIdLoading"
+      :session-id-error="sessionIdError"
       @open="openStored"
       @rename="renameStored"
       @remove="removeStored"

@@ -6,7 +6,7 @@
 
 - HarmonyBot 导出的 Markdown session：识别 `thought`、`message_chunk`、`tool_call`、`plan` 等步骤，以及工具输入输出、状态和回合耗时。
 - OpenCode JSON：识别 message/part、reasoning、工具调用、时间戳和 token usage。
-- OpenCode Session ID：通过本机服务读取原始会话；官方导出不可解析时自动回退到本地 SQLite 数据库。
+- OpenCode 本地会话：可使用默认来源或指定 SQLite 文件，输入 Session ID，或浏览、按标题搜索并直接打开。默认来源的官方导出不可用或返回空内容时，自动回退到本地 SQLite 数据库。
 - OpenCode `todowrite` 任务阶段：在时间线中标记同一待办的步骤，支持按 Task 折叠并汇总耗时、Token 和工具调用；对跨级更新的清单显示为合并区间，不伪造精确边界。
 - STEP 口径：OpenCode 中一组 `step-start … step-finish` 算 1 个 STEP；组内的 tool、reasoning、text 等称为 PART。总览、Task、时间线和历史列表统一使用 STEP 数。
 - STEP 多选：可独立选择多个语义 STEP，汇总其墙钟耗时、Token、工具调用、PART 和异常数；Task 与 STEP 折叠不会清除选择。
@@ -25,11 +25,11 @@ npm run dev
 ```
 
 浏览器打开终端显示的本地地址。`npm run dev` 会同时启动 Vue 页面和只监听 `127.0.0.1`
-的 Session API。上传文件通过浏览器 File API 读取；Session ID 则从本机 OpenCode 数据源读取，
-不会发送到外部服务。
+的 Session API。JSON 和 Markdown 文件通过浏览器 File API 读取，OpenCode 数据库由本机 API 以只读方式打开。
 
-默认数据库路径为 `~/.local/share/opencode/opencode.db`。如安装位置不同，可在启动 API 时设置
-`OPENCODE_DB_PATH`。构建后可通过 `npm start` 在 `http://127.0.0.1:4174` 同时访问页面和 API。
+在左侧「OpenCode 来源」选择「自定义 SQLite」，填入数据库的绝对路径或 `~/` 路径。侧栏会自动显示最近更新的 5 条会话，点击即可打开。也可以直接输入 ID，或点「浏览会话」，按标题或 ID 搜索更多记录。导入后可在浏览器历史里重新打开。从不同自定义数据库导入的同一 ID 会分别保存。
+
+「默认 OpenCode」的数据库路径为 `~/.local/share/opencode/opencode.db`。如果设置了 `XDG_DATA_HOME`，则使用该目录下的 `opencode/opencode.db`。也可以在启动 API 时设置 `OPENCODE_DB_PATH` 来指定默认数据库，使按 ID 读取和浏览都直接使用该数据库。构建后可通过 `npm start` 在 `http://127.0.0.1:4174` 同时访问页面和 API。
 
 ## 验证
 

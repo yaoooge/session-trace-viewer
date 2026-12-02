@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { ArrowRight, Check, Database, FileJson2, FileText, History, LoaderCircle, Pencil, Plus, Trash2, X } from 'lucide-vue-next'
+import { Check, FileJson2, FileText, History, Pencil, Plus, Trash2, X } from 'lucide-vue-next'
 import { nextTick, ref } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
+import OpenCodeImport from '@/components/OpenCodeImport.vue'
+import type { SessionDatabaseSource } from '@/api/sessionApi'
 import type { StoredSession } from '@/types'
 
 defineProps<{
   sessions: StoredSession[]
   activeId?: string
   sessionIdLoading?: boolean
+  sessionIdError?: string
 }>()
 
 const emit = defineEmits<{
@@ -15,10 +18,9 @@ const emit = defineEmits<{
   rename: [session: StoredSession, title: string]
   remove: [session: StoredSession]
   file: [file: File]
-  sessionId: [sessionId: string]
+  sessionId: [sessionId: string, database?: SessionDatabaseSource]
 }>()
 
-const sessionId = ref('')
 const renamingId = ref<string>()
 const renameValue = ref('')
 const renameInput = ref<HTMLInputElement>()
@@ -30,11 +32,6 @@ function setRenameInput(element: Element | ComponentPublicInstance | null) {
 function selectFile(files: FileList | null) {
   const file = files?.[0]
   if (file) emit('file', file)
-}
-
-function submitSessionId() {
-  const value = sessionId.value.trim()
-  if (value) emit('sessionId', value)
 }
 
 async function startRename(session: StoredSession) {
@@ -75,16 +72,7 @@ function relativeTime(timestamp: number) {
       <div><History :size="16" /><strong>Sessions</strong></div>
       <label class="library-add" title="上传新 session"><Plus :size="15" /><input class="sr-only" type="file" accept=".md,.markdown,.json" @change="selectFile(($event.target as HTMLInputElement).files)" /></label>
     </header>
-    <form class="session-id-form" @submit.prevent="submitSessionId">
-      <label for="session-id"><Database :size="12" /> 从 OpenCode 读取</label>
-      <div>
-        <input id="session-id" v-model="sessionId" autocomplete="off" spellcheck="false" placeholder="ses_..." aria-label="OpenCode Session ID" />
-        <button :disabled="sessionIdLoading || !sessionId.trim()" title="读取 Session" type="submit">
-          <LoaderCircle v-if="sessionIdLoading" class="spin-icon" :size="13" />
-          <ArrowRight v-else :size="13" />
-        </button>
-      </div>
-    </form>
+    <OpenCodeImport :busy="sessionIdLoading" :error="sessionIdError" @load="(id, database) => emit('sessionId', id, database)" />
     <div v-if="sessions.length" class="session-list">
       <div
         v-for="session in sessions"
@@ -111,6 +99,7 @@ function relativeTime(timestamp: number) {
           </form>
           <strong v-else :title="session.title">{{ session.title }}</strong>
           <small>{{ session.fileName }}</small>
+          <small v-if="session.databasePath" :title="session.databasePath">{{ session.databasePath.split(/[\\/]/).at(-1) }}</small>
           <i>{{ session.stepCount }} STEP · {{ relativeTime(session.uploadedAt) }}</i>
         </span>
         <span v-if="renamingId !== session.id" class="session-actions">
@@ -119,7 +108,7 @@ function relativeTime(timestamp: number) {
         </span>
       </div>
     </div>
-    <div v-else class="library-empty"><FileText :size="21" /><p>上传过的 session<br />会保存在这里</p></div>
+    <div v-else class="library-empty"><FileText :size="21" /><p>导入的 session<br />会保存在这里</p></div>
     <footer>OpenCode + IndexedDB · 仅限本机</footer>
   </aside>
 </template>

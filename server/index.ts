@@ -1,8 +1,8 @@
 import { createReadStream, existsSync, statSync } from 'node:fs'
-import { createServer, type ServerResponse } from 'node:http'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { extname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { getSession, SessionNotFoundError } from './sessionSource.js'
+import { getSession, listDatabaseSessions, SessionDatabaseError, SessionNotFoundError } from './sessionSource.js'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const dist = join(root, 'dist')
@@ -25,6 +25,45 @@ function json(response: ServerResponse, status: number, body: unknown) {
   response.end(JSON.stringify(body))
 }
 
+function isLocalApiRequest(request: IncomingMessage): boolean {
+  const requestHost = request.headers.host ?? ''
+  const origin = request.headers.origin
+  const fetchSite = request.headers['sec-fetch-site']
+  return /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(requestHost)
+    && (!origin || origin === `http://${requestHost}`)
+    && (!fetchSite || fetchSite === 'same-origin' || fetchSite === 'none')
+}
+
+async function readSource(request: IncomingMessage) {
+  const contentType = request.headers['content-type']?.split(';', 1)[0].trim().toLowerCase()
+  if (contentType !== 'application/json') throw new TypeError('请求必须使用 JSON。')
+
+  const chunks: Buffer[] = []
+  let bytes = 0
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    bytes += chunk.length
+    if (bytes > 16_384) {
+      request.resume()
+      throw new TypeError('请求内容过长。')
+    }
+    chunks.push(chunk)
+  }
+
+  let source: unknown
+  try {
+    source = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    throw new TypeError('请求中的 JSON 无效。')
+  }
+  if (!source || typeof source !== 'object' || Array.isArray(source)) throw new TypeError('请求内容无效。')
+  const { databasePath, query } = source as Record<string, unknown>
+  if (databasePath !== undefined && (typeof databasePath !== 'string' || !databasePath.trim() || databasePath.includes('\u0000'))) {
+    throw new TypeError('SQLite 数据库路径无效。')
+  }
+  if (query !== undefined && typeof query !== 'string') throw new TypeError('搜索词无效。')
+  return { databasePath: databasePath?.trim(), query: query?.trim() }
+}
+
 function serveStatic(pathname: string, response: ServerResponse) {
   const relative = pathname === '/' ? 'index.html' : pathname.slice(1)
   const candidate = normalize(join(dist, relative))
@@ -41,22 +80,31 @@ function serveStatic(pathname: string, response: ServerResponse) {
 }
 
 export const server = createServer(async (request, response) => {
-  const url = new URL(request.url ?? '/', `http://${request.headers.host ?? `${host}:${port}`}`)
+  const url = new URL(request.url ?? '/', `http://${host}:${port}`)
   const match = url.pathname.match(/^\/api\/sessions\/(ses_[A-Za-z0-9]+)$/)
 
-  if (request.method === 'GET' && match) {
+  if (url.pathname.startsWith('/api/')) {
+    if (!isLocalApiRequest(request)) {
+      json(response, 403, { error: 'Session API 仅接受本机页面的请求。' })
+      return
+    }
+
     try {
-      json(response, 200, await getSession(match[1]))
+      if (request.method === 'GET' && match) {
+        json(response, 200, await getSession(match[1]))
+      } else if (request.method === 'POST' && (match || url.pathname === '/api/sessions/search')) {
+        const { databasePath, query } = await readSource(request)
+        const data = match ? await getSession(match[1], { path: databasePath }) : listDatabaseSessions(databasePath, query)
+        json(response, 200, data)
+      } else {
+        json(response, 404, { error: '接口不存在' })
+      }
     } catch (error) {
       if (error instanceof SessionNotFoundError) json(response, 404, { error: error.message })
       else if (error instanceof TypeError) json(response, 400, { error: error.message })
+      else if (error instanceof SessionDatabaseError) json(response, 422, { error: error.message })
       else json(response, 500, { error: error instanceof Error ? error.message : String(error) })
     }
-    return
-  }
-
-  if (url.pathname.startsWith('/api/')) {
-    json(response, 404, { error: '接口不存在' })
     return
   }
   serveStatic(url.pathname, response)

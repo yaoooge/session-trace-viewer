@@ -92,4 +92,5 @@ export interface StoredSession {
   size: number
   stepCount: number
   content: string
+  databasePath?: string
 }
