@@ -11,6 +11,7 @@ interface TimeSpan {
 
 export interface DurationBreakdown {
   waitingMs: number
+  replyWaitingMs: number
   executionMs: number
   otherMs: number
 }
@@ -48,6 +49,28 @@ function mergeSpans(spans: TimeSpan[], bounds?: TimeSpan) {
 
 function totalDuration(spans: TimeSpan[]) {
   return spans.reduce((total, { startMs, endMs }) => total + (endMs - startMs), 0)
+}
+
+function gapsBetweenSpans(bounds: TimeSpan, occupied: TimeSpan[]) {
+  const gaps: TimeSpan[] = []
+  let cursor = bounds.startMs
+  for (const span of mergeSpans(occupied, bounds)) {
+    if (span.startMs > cursor) gaps.push({ startMs: cursor, endMs: span.startMs })
+    cursor = span.endMs
+  }
+  if (cursor < bounds.endMs) gaps.push({ startMs: cursor, endMs: bounds.endMs })
+  return gaps
+}
+
+function waitsForReplies(gaps: TimeSpan[], replyTimes: number[], firstStepStart: number) {
+  const times = [...replyTimes].sort((a, b) => a - b)
+  let index = 0
+  return gaps.flatMap(({ startMs, endMs }) => {
+    if (startMs < firstStepStart) return []
+    while (times[index] !== undefined && times[index] <= startMs) index++
+    const replyAt = times[index]
+    return replyAt !== undefined && replyAt <= endMs ? [{ startMs, endMs: replyAt }] : []
+  })
 }
 
 function overlapDuration(spans: TimeSpan[], other: TimeSpan[]) {
@@ -122,16 +145,20 @@ export function buildDurationTimeline(groups: TraceStepGroup[], phases: TraceTas
     ? { startMs: durationStartMs, endMs: durationEndMs }
     : undefined
   const waits = mergeSpans(recordedWaits, sessionSpan)
+  const gapBounds = sessionSpan ?? (earliest < latest ? { startMs: earliest, endMs: latest } : undefined)
+  const gaps = gapBounds && executionSpans.length ? gapsBetweenSpans(gapBounds, [...executionSpans, ...waits]) : []
+  const replyWaits = waitsForReplies(gaps, metadata.userReplyTimesMs ?? [], earliest)
   let breakdown: DurationBreakdown | undefined
   if (sessionSpan && executionSpans.length) {
     const execution = mergeSpans(executionSpans, sessionSpan)
     const waitingMs = totalDuration(waits)
+    const replyWaitingMs = totalDuration(replyWaits)
     const executionMs = totalDuration(execution) - overlapDuration(execution, waits)
-    const otherMs = sessionSpan.endMs - sessionSpan.startMs - waitingMs - executionMs
-    breakdown = { waitingMs, executionMs, otherMs }
+    const otherMs = totalDuration(gaps) - replyWaitingMs
+    breakdown = { waitingMs, replyWaitingMs, executionMs, otherMs }
   }
 
-  if (!Number.isFinite(earliest)) return { rows, tasks, waits, breakdown, bounds: undefined }
+  if (!Number.isFinite(earliest)) return { rows, tasks, waits, replyWaits, breakdown, bounds: undefined }
   for (const task of tasks) {
     if (!task.span) continue
     earliest = Math.min(earliest, task.span.startMs)
@@ -139,7 +166,7 @@ export function buildDurationTimeline(groups: TraceStepGroup[], phases: TraceTas
   }
   const startMs = Math.min(earliest, durationStartMs ?? metadata.startedAtMs ?? earliest, waits[0]?.startMs ?? earliest)
   const endMs = Math.max(latest, durationEndMs ?? latest, waits.at(-1)?.endMs ?? latest, startMs + 1)
-  return { rows, tasks, waits, breakdown, bounds: { startMs, endMs } }
+  return { rows, tasks, waits, replyWaits, breakdown, bounds: { startMs, endMs } }
 }
 
 export function timelineTickInterval(visibleDurationMs: number, widthPx: number) {

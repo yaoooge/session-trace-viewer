@@ -68,6 +68,12 @@ export function groupTraceSteps(steps: TraceStep[]): TraceStepGroup[] {
       current.push(step)
       continue
     }
+    if (step.type === 'step-finish' && !insideStep) {
+      flush()
+      executionIndex += 1
+      groups.push(buildGroup([step], executionIndex))
+      continue
+    }
     current.push(step)
     if (step.type === 'step-finish' && insideStep) {
       executionIndex += 1

@@ -31,6 +31,11 @@ export interface TraceStep {
   kind?: string
   toolName?: string
   callId?: string
+  sourceId?: string
+  messageId?: string
+  directory?: string
+  exitCode?: number
+  rawError?: unknown
   content: string
   rawInput?: unknown
   rawOutput?: unknown
@@ -54,6 +59,7 @@ export interface TraceStepGroup {
 }
 
 export interface SessionMetadata {
+  directory?: string
   startedAtMs?: number
   completedAt?: string
   model?: string
@@ -63,8 +69,24 @@ export interface SessionMetadata {
   durationSource: 'reported' | 'derived' | 'step-sum' | 'wall-clock' | 'missing'
   durationStartMs?: number
   durationEndMs?: number
+  userReplyTimesMs?: number[]
   reportedAssistantDurationMs?: number
   reportedAssistantTurnCount?: number
+}
+
+export interface FileDiffSummary {
+  path: string
+  additions: number
+  deletions: number
+  status?: string
+}
+
+export interface TraceChanges {
+  additions: number
+  deletions: number
+  fileCount: number
+  files?: FileDiffSummary[]
+  source: 'session' | 'message'
 }
 
 export interface SessionTrace {
@@ -74,6 +96,7 @@ export interface SessionTrace {
   metadata: SessionMetadata
   steps: TraceStep[]
   tokens: TokenUsage
+  changes?: TraceChanges
   warnings: string[]
 }
 

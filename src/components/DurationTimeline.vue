@@ -14,6 +14,7 @@ const props = defineProps<{
 
 type Row = ReturnType<typeof buildDurationTimeline>['rows'][number]
 type TimedRow = Row & { span: NonNullable<Row['span']> }
+type ReplyWait = ReturnType<typeof buildDurationTimeline>['replyWaits'][number]
 
 const [taskColor, stepColor, waitColor] = tokenColors
 const timeline = toRef(props, 'timeline')
@@ -58,6 +59,9 @@ const plotWidth = computed(() => Math.max(1, viewportWidth.value * zoom.value))
 const visibleStart = computed(() => scrollLeft.value / plotWidth.value * axisLength.value)
 const visibleEnd = computed(() => visibleStart.value + axisLength.value / zoom.value)
 const percent = (offset: number) => `${offset / axisLength.value * 100}%`
+const markedReplies = computed(() => timeline.value.replyWaits.filter((wait) =>
+  (wait.endMs - wait.startMs) / axisLength.value * plotWidth.value >= 3,
+))
 const number = new Intl.NumberFormat('zh-CN')
 
 function duration(ms?: number, axis = false) {
@@ -156,7 +160,9 @@ function barStyle(span: NonNullable<Row['span']>) {
 
 const tooltipId = useId()
 const tooltip = ref<HTMLElement>()
-const hovered = shallowRef<Row>()
+const tooltipTarget = shallowRef<Row | ReplyWait>()
+const hovered = computed(() => tooltipTarget.value && 'group' in tooltipTarget.value ? tooltipTarget.value : undefined)
+const hoveredReply = computed(() => tooltipTarget.value && 'startMs' in tooltipTarget.value ? tooltipTarget.value : undefined)
 const hoveredWaitMs = computed(() => {
   const span = hovered.value?.span
   if (!span) return 0
@@ -165,17 +171,17 @@ const hoveredWaitMs = computed(() => {
 })
 const tooltipPosition = ref({ left: '0px', top: '0px', visibility: 'hidden' as 'hidden' | 'visible' })
 
-async function showTooltip(row: Row, event: MouseEvent | FocusEvent) {
+async function showTooltip(target: Row | ReplyWait, event: MouseEvent | FocusEvent) {
   const trigger = event.currentTarget as HTMLElement
   const bounds = trigger.getBoundingClientRect()
   const x = event instanceof MouseEvent && (event.type === 'mouseenter' || event.detail !== 0)
     ? event.clientX
     : Math.max(0, bounds.left) + Math.min(bounds.width / 2, 16)
-  hovered.value = row
+  tooltipTarget.value = target
   tooltipPosition.value.visibility = 'hidden'
   await nextTick()
   const popup = tooltip.value
-  if (!popup || hovered.value !== row) return
+  if (!popup || tooltipTarget.value !== target) return
   const left = Math.max(8, Math.min(x + 12, document.documentElement.clientWidth - popup.offsetWidth - 8))
   const below = bounds.bottom + 6
   const top = below + popup.offsetHeight <= window.innerHeight - 8 ? below : Math.max(8, bounds.top - popup.offsetHeight - 6)
@@ -183,7 +189,7 @@ async function showTooltip(row: Row, event: MouseEvent | FocusEvent) {
 }
 
 function hideTooltip() {
-  hovered.value = undefined
+  tooltipTarget.value = undefined
 }
 
 function toggleTask(id: string) {
@@ -205,10 +211,12 @@ watch(rows, hideTooltip)
           <span>会话总耗时 <strong>{{ duration(metadata.durationMs) }}</strong></span>
           <template v-if="timeline.breakdown">
             <span class="confirmation-duration" title="已完成的 OpenCode question 调用，按记录的起止时间统计">等待用户确认 <b>{{ duration(timeline.breakdown.waitingMs) }}</b></span>
+            <span v-if="timeline.breakdown.replyWaitingMs" class="reply-duration" title="从前一段记录结束到实际收到用户消息">等待用户回复 <b>{{ duration(timeline.breakdown.replyWaitingMs) }}</b></span>
             <span class="execution-duration" title="有记录的 STEP 区间扣除确认等待">STEP 执行 <b>{{ duration(timeline.breakdown.executionMs) }}</b></span>
-            <span title="STEP 与确认等待区间以外的墙钟时间">其他间隔 <b>{{ duration(timeline.breakdown.otherMs) }}</b></span>
+            <span title="STEP 执行和已记录的用户等待之外的墙钟时间">其他间隔 <b>{{ duration(timeline.breakdown.otherMs) }}</b></span>
           </template>
           <small v-else-if="metadata.durationSource === 'step-sum'">步骤求和</small>
+          <span v-if="!timeline.breakdown && timeline.replyWaits.length" class="reply-duration">等待用户回复</span>
         </div>
         <div class="duration-zoom" role="group" aria-label="时间轴缩放">
           <button type="button" class="button secondary" aria-label="缩小时间轴" title="缩小" :disabled="zoomLevel === 0" @click="changeZoom(zoomLevel - 1)"><ZoomOut :size="15" /></button>
@@ -237,6 +245,20 @@ watch(rows, hideTooltip)
           <div class="duration-header">
             <div v-if="hasTaskColumn" class="task-column task-column-heading">Task</div>
             <div class="time-axis" aria-label="距会话起点的时间">
+              <button
+                v-for="wait in markedReplies"
+                :key="wait.startMs"
+                type="button"
+                class="reply-mark"
+                :style="barStyle(wait)"
+                :aria-label="`等待用户回复 ${duration(wait.endMs - wait.startMs)} · ${formatTime(wait.startMs)} → ${formatTime(wait.endMs)}`"
+                :aria-describedby="hoveredReply === wait ? tooltipId : undefined"
+                @mouseenter="showTooltip(wait, $event)"
+                @mouseleave="hideTooltip"
+                @focus="showTooltip(wait, $event)"
+                @blur="hideTooltip"
+                @click="showTooltip(wait, $event)"
+              />
               <span v-for="tick in ticks" :key="tick" class="axis-tick" :style="{ left: percent(tick) }" :class="{ 'axis-start': tick === 0, 'axis-end': tick === axisLength }">{{ duration(tick, true) }}</span>
               <span v-for="wait in timeline.waits" :key="wait.startMs" class="wait-mark" :style="barStyle(wait)" :title="`等待用户确认 ${duration(wait.endMs - wait.startMs)} · ${formatTime(wait.startMs)} → ${formatTime(wait.endMs)}`"><span class="sr-only">等待用户确认 {{ duration(wait.endMs - wait.startMs) }}，{{ formatTime(wait.startMs) }} 至 {{ formatTime(wait.endMs) }}</span></span>
               <i v-for="task in tasks" :key="task.phase.id" class="task-divider" :style="{ left: percent(task.offset) }" aria-hidden="true" />
@@ -244,6 +266,7 @@ watch(rows, hideTooltip)
           </div>
           <div class="duration-body">
             <div class="plot-lines" aria-hidden="true">
+              <i v-for="wait in markedReplies" :key="wait.startMs" class="reply-band" :style="barStyle(wait)" />
               <i v-for="wait in timeline.waits" :key="wait.startMs" class="wait-band" :style="barStyle(wait)" />
               <i v-for="tick in ticks" :key="tick" class="tick-line" :style="{ left: percent(tick) }" />
               <i v-for="task in tasks" :key="task.phase.id" class="task-divider" :style="{ left: percent(task.offset) }" />
@@ -298,7 +321,14 @@ watch(rows, hideTooltip)
       </p>
     </template>
     <Teleport to="body">
-      <div v-if="hovered" :id="tooltipId" ref="tooltip" class="duration-tooltip" role="tooltip" :style="tooltipPosition">
+      <div v-if="hoveredReply" :id="tooltipId" ref="tooltip" class="duration-tooltip reply-tooltip" role="tooltip" :style="tooltipPosition">
+        <div class="tooltip-heading"><strong>等待用户回复</strong></div>
+        <dl>
+          <dt>耗时</dt><dd>{{ duration(hoveredReply.endMs - hoveredReply.startMs) }}</dd>
+          <dt>起止时间</dt><dd>{{ formatTime(hoveredReply.startMs) }} → {{ formatTime(hoveredReply.endMs) }}</dd>
+        </dl>
+      </div>
+      <div v-else-if="hovered" :id="tooltipId" ref="tooltip" class="duration-tooltip" role="tooltip" :style="tooltipPosition">
         <div class="tooltip-heading"><strong>{{ rowLabel(hovered) }}</strong><span v-if="hovered.failed">工具异常</span></div>
         <p class="tooltip-title">{{ hovered.group.title.slice(0, 220) }}</p>
         <dl>
@@ -327,13 +357,16 @@ watch(rows, hideTooltip)
   --timeline-wait: v-bind(waitColor);
   --timeline-wait-edge: #9b6518;
   --timeline-wait-fill: color-mix(in srgb, var(--timeline-wait) 15%, transparent);
+  --timeline-reply: #526677;
+  --timeline-reply-fill: color-mix(in srgb, var(--timeline-reply) 12%, transparent);
 }
 .duration-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; padding: 6px 16px; }
 .duration-summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font-size: 12px; }
 .duration-summary strong { color: var(--ink); font: 600 14px var(--mono); }
 .duration-summary b { color: var(--ink); font: 600 11px var(--mono); }
-.confirmation-duration::before, .execution-duration::before, .task-column-heading::before, .tooltip-heading strong::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-inline-end: 4px; border-radius: 2px; background: var(--timeline-step); }
+.confirmation-duration::before, .execution-duration::before, .reply-duration::before, .task-column-heading::before, .tooltip-heading strong::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-inline-end: 4px; border-radius: 2px; background: var(--timeline-step); }
 .confirmation-duration::before { background: var(--timeline-wait); box-shadow: inset 0 0 0 1px var(--timeline-wait-edge); }
+.reply-duration::before, .reply-tooltip .tooltip-heading strong::before { background: var(--timeline-reply); }
 .task-column-heading::before { background: var(--timeline-task); }
 .duration-zoom { display: flex; align-items: center; gap: 6px; }
 .duration-zoom .button { width: 34px; height: 34px; padding: 0; justify-content: center; }
@@ -358,13 +391,17 @@ watch(rows, hideTooltip)
 .task-column-heading { display: flex; align-items: center; padding-inline: 10px; background: var(--timeline-header); font: 600 11px var(--mono); }
 .time-axis, .step-track, .task-track, .plot-lines { position: absolute; inset-block: 0; inset-inline: var(--task-column-width) 0; }
 .time-axis { isolation: isolate; font: 11px var(--mono); }
-.time-axis .axis-tick { position: absolute; top: 7px; padding: 0 3px; translate: -50% 0; background: var(--timeline-header); white-space: nowrap; z-index: 1; }
+.time-axis .axis-tick { position: absolute; top: 7px; padding: 0 3px; translate: -50% 0; background: var(--timeline-header); white-space: nowrap; z-index: 1; pointer-events: none; }
 .wait-mark { position: absolute; inset-block: 0; min-width: 3px; z-index: 2; border-top: 3px solid var(--timeline-wait-edge); background: var(--timeline-wait-fill); }
+.reply-mark { position: absolute; inset-block: 0; padding: 0; border: 0; border-top: 3px solid var(--timeline-reply); background: var(--timeline-reply-fill); cursor: help; }
+.reply-mark:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--timeline-reply) 21%, transparent); }
+.reply-mark:focus-visible { outline-offset: -2px; }
 .time-axis .axis-start { translate: 0; }
 .time-axis .axis-end { translate: -100% 0; }
 .duration-body { position: relative; }
 .plot-lines { pointer-events: none; }
 .wait-band { position: absolute; inset-block: 0; background: var(--timeline-wait-fill); }
+.reply-band { position: absolute; inset-block: 0; background: var(--timeline-reply-fill); }
 .tick-line, .task-divider { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--timeline-grid); pointer-events: none; }
 .task-divider { background: var(--timeline-divider); }
 .plot-row { position: relative; height: var(--step-row-height); cursor: grab; }
@@ -395,6 +432,7 @@ watch(rows, hideTooltip)
 .tooltip-heading { display: flex; align-items: center; gap: 8px; }
 .tooltip-heading strong { display: flex; align-items: center; font: 600 12px var(--mono); }
 .tooltip-heading span { font-size: 11px; color: var(--danger); }
+.reply-tooltip .tooltip-heading { margin-bottom: 6px; }
 .tooltip-title { overflow-wrap: anywhere; margin: 4px 0 7px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .duration-tooltip dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; margin: 0; }
 .duration-tooltip dt { color: var(--muted); }

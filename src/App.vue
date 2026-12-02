@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, ref } from 'vue'
 import {
   ArrowLeft,
   CalendarClock,
+  ChartSpline,
   ChevronDown,
   ChevronRight,
   ChevronsDown,
@@ -12,6 +13,8 @@ import {
   FileText,
   Filter,
   Info,
+  LayoutGrid,
+  List,
   PanelsTopLeft,
   Search,
   Workflow,
@@ -40,6 +43,8 @@ import { deleteStoredSession, listStoredSessions, saveStoredSession } from '@/st
 import type { TraceTaskPhase } from '@/model/taskPhases'
 import type { SessionTrace, StepType, StoredSession, TraceStep, TraceStepGroup } from '@/types'
 
+const SessionProcess = defineAsyncComponent(() => import('@/components/SessionProcess.vue'))
+
 const trace = ref<SessionTrace>()
 const selectedStep = ref<TraceStep>()
 const query = ref('')
@@ -65,6 +70,15 @@ const fromComparison = ref(false)
 const timelineTool = ref<string | null>()
 const timelineHeading = ref<HTMLElement>()
 const timelineView = ref<'list' | 'duration'>('list')
+const sessionView = ref<'overview' | 'process' | 'timeline'>('overview')
+const processVisited = ref(false)
+const locatedStepId = ref<string>()
+const sessionViews = [
+  { id: 'overview', label: '会话概览', icon: LayoutGrid },
+  { id: 'process', label: '过程分析', icon: ChartSpline },
+  { id: 'timeline', label: '执行时间线', icon: List },
+] as const
+const sessionScroll: Partial<Record<typeof sessionView.value, number>> = {}
 const traceHeading = ref<HTMLElement>()
 const removeDialog = ref<HTMLDialogElement>()
 const pendingRemoval = ref<StoredSession>()
@@ -250,6 +264,12 @@ function showTrace(parsed: SessionTrace, id: string) {
   onlyFailed.value = false
   timelineTool.value = undefined
   timelineView.value = 'list'
+  sessionView.value = 'overview'
+  processVisited.value = false
+  locatedStepId.value = undefined
+  delete sessionScroll.overview
+  delete sessionScroll.process
+  delete sessionScroll.timeline
   filterOpen.value = false
   collapsedGroupIds.value = defaultCollapsedGroups(parsed.steps)
   expandedTaskPhaseIds.value = new Set()
@@ -295,6 +315,7 @@ async function openComparedTimeline(session: StoredSession, tool?: string | null
     collapsedGroupIds.value = new Set()
     expandVisibleTaskPhases()
   }
+  sessionView.value = 'timeline'
   await nextTick()
   timelineHeading.value?.focus({ preventScroll: true })
   timelineHeading.value?.scrollIntoView({ block: 'start' })
@@ -371,6 +392,34 @@ function openImport() {
 
 function selectStep(step: TraceStep) {
   selectedStep.value = step
+}
+
+async function showSessionView(view: typeof sessionView.value, restoreScroll = true) {
+  if (view === sessionView.value) return
+  sessionScroll[sessionView.value] = window.scrollY
+  sessionView.value = view
+  if (view === 'process') processVisited.value = true
+  await nextTick()
+  if (restoreScroll) window.scrollTo(0, sessionScroll[view] ?? 0)
+}
+
+async function locateAnalysisStep(step: TraceStep) {
+  const group = stepGroups.value.find((entry) => entry.steps.some((part) => part.id === step.id))
+  if (!group) return
+  query.value = ''
+  selectedTypes.value = []
+  onlyFailed.value = false
+  timelineTool.value = undefined
+  timelineView.value = 'list'
+  collapsedGroupIds.value = new Set([...collapsedGroupIds.value].filter((id) => id !== group.id))
+  const phase = taskPhaseForStep(taskPhases.value, group.steps.at(-1)?.index ?? step.index)
+  if (phase) expandedTaskPhaseIds.value = new Set([...expandedTaskPhaseIds.value, phase.id])
+  locatedStepId.value = step.id
+  await showSessionView('timeline', false)
+  await nextTick()
+  const target = document.getElementById('timeline-part-' + step.id)
+  target?.focus({ preventScroll: true })
+  target?.scrollIntoView({ block: 'center' })
 }
 
 function defaultCollapsedGroups(steps: TraceStep[]) {
@@ -462,7 +511,7 @@ onMounted(async () => {
         <PanelsTopLeft :size="14" /><span>工作区</span><ChevronRight :size="13" />
         <template v-if="comparisonOpen || trace">
           <button type="button" @click="backToHistory">会话历史</button><ChevronRight :size="13" />
-          <strong aria-current="page">{{ comparisonOpen ? '会话对比' : '会话概览' }}</strong>
+          <strong aria-current="page">{{ comparisonOpen ? '会话对比' : sessionViews.find(({ id }) => id === sessionView)?.label }}</strong>
         </template>
         <strong v-else aria-current="page">会话历史</strong>
       </nav>
@@ -527,6 +576,10 @@ onMounted(async () => {
 
       <section class="dashboard">
         <p v-if="error && !importOpen" class="notice error" role="alert">{{ error }}</p>
+        <nav class="process-tabs session-view-tabs" aria-label="会话视图">
+          <button v-for="view in sessionViews" :key="view.id" type="button" :aria-current="sessionView === view.id ? 'page' : undefined" @click="showSessionView(view.id)"><component :is="view.icon" :size="15" /> {{ view.label }}</button>
+        </nav>
+        <div v-show="sessionView === 'overview'">
         <StatsGrid :trace="trace" :duration-breakdown="durationTimeline.breakdown" />
 
         <div v-if="trace.warnings.length" class="warning-stack">
@@ -552,8 +605,11 @@ onMounted(async () => {
             </div>
           </article>
         </section>
+        </div>
 
-        <section class="trace-panel panel">
+        <SessionProcess v-if="processVisited" v-show="sessionView === 'process'" :key="activeSessionId" :trace="trace" :groups="stepGroups" @jump="locateAnalysisStep" />
+
+        <section v-if="sessionView === 'timeline'" class="trace-panel panel">
           <div class="trace-toolbar">
             <div>
               <h3 ref="timelineHeading" tabindex="-1" class="timeline-heading">执行时间线 <span>{{ visibleTraceStepCount }} / {{ totalTraceStepCount }} STEP</span></h3>
@@ -615,7 +671,7 @@ onMounted(async () => {
                   @toggle="toggleGroup"
                   @select="toggleGroupSelection"
                 >
-                  <TimelineItem v-for="step in groupEntry.steps" :key="step.id" :step="step" :selected="selectedStep?.id === step.id" :max-duration="maxDuration" @select="selectStep" />
+                  <TimelineItem v-for="step in groupEntry.steps" :id="'timeline-part-' + step.id" :key="step.id" :step="step" :selected="selectedStep?.id === step.id || locatedStepId === step.id" :max-duration="maxDuration" @select="selectStep" />
                 </StepGroup>
               </TaskPhase>
             </template>
@@ -631,7 +687,7 @@ onMounted(async () => {
                 @toggle="toggleGroup"
                 @select="toggleGroupSelection"
               >
-                <TimelineItem v-for="step in entry.steps" :key="step.id" :step="step" :selected="selectedStep?.id === step.id" :max-duration="maxDuration" @select="selectStep" />
+                <TimelineItem v-for="step in entry.steps" :id="'timeline-part-' + step.id" :key="step.id" :step="step" :selected="selectedStep?.id === step.id || locatedStepId === step.id" :max-duration="maxDuration" @select="selectStep" />
               </StepGroup>
             </template>
           </div>

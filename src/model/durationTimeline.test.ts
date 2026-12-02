@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildDurationTimeline, timelineTickInterval } from '@/model/durationTimeline'
 import { groupTraceSteps } from '@/model/stepGroups'
 import { buildTaskPhases } from '@/model/taskPhases'
+import { parseSession } from '@/parser/sessionParser'
 import type { TraceStep } from '@/types'
 
 function part(index: number, type: TraceStep['type'], details: Partial<TraceStep> = {}): TraceStep {
@@ -73,6 +74,48 @@ describe('duration timeline', () => {
     })
 
     expect(timeline.waits).toEqual([{ startMs: 120, endMs: 200 }])
-    expect(timeline.breakdown).toEqual({ waitingMs: 80, executionMs: 20, otherMs: 30 })
+    expect(timeline.replyWaits).toEqual([])
+    expect(timeline.breakdown).toEqual({ waitingMs: 80, replyWaitingMs: 0, executionMs: 20, otherMs: 30 })
+  })
+
+  it('ends a marked interval at the first real reply and excludes an explicit wait', () => {
+    const groups = groupTraceSteps([
+      part(1, 'step-start', { startMs: 100 }),
+      part(2, 'step-finish', { startMs: 150 }),
+      part(3, 'tool', { toolName: 'question', status: 'completed', startMs: 170, endMs: 210 }),
+      part(4, 'step-start', { startMs: 250 }),
+      part(5, 'step-finish', { startMs: 310 }),
+    ])
+    const timeline = buildDurationTimeline(groups, [], {
+      durationSource: 'step-sum', userReplyTimesMs: [95, 190, 220, 225, 330],
+    })
+
+    expect(timeline.breakdown).toBeUndefined()
+    expect(timeline.replyWaits).toEqual([{ startMs: 210, endMs: 220 }])
+  })
+
+  it('uses human messages and skips synthetic user records from OpenCode exports', () => {
+    const user = (created: number, userPart: object) => ({
+      info: { role: 'user', time: { created } },
+      parts: [userPart],
+    })
+    const assistant = (created: number, completed: number) => ({
+      info: { role: 'assistant', time: { created, completed } },
+      parts: [{ type: 'step-start', time: { start: created } }, { type: 'step-finish', time: { start: completed } }],
+    })
+    const trace = parseSession(JSON.stringify({ messages: [
+      user(10, { type: 'text', text: 'Initial request' }),
+      assistant(20, 70),
+      user(75, { type: 'compaction' }),
+      user(80, { type: 'text', text: 'Auto generated', synthetic: true }),
+      user(90, { type: 'text', text: 'Ignored', ignored: true }),
+      user(100, { type: 'text', text: 'Human reply' }),
+      assistant(120, 200),
+      assistant(250, 300),
+    ] }), 'session.json')
+    const timeline = buildDurationTimeline(groupTraceSteps(trace.steps), [], trace.metadata)
+
+    expect(timeline.replyWaits).toEqual([{ startMs: 70, endMs: 100 }])
+    expect(timeline.breakdown).toEqual({ waitingMs: 0, replyWaitingMs: 30, executionMs: 180, otherMs: 80 })
   })
 })

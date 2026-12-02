@@ -1,4 +1,4 @@
-import type { SessionTrace, TokenUsage, TraceStep } from '@/types'
+import type { FileDiffSummary, SessionTrace, TokenUsage, TraceChanges, TraceStep } from '@/types'
 import {
   asNumber,
   asRecord,
@@ -20,15 +20,15 @@ function tokenUsage(info: Record<string, unknown> | undefined): TokenUsage | und
   const tokens = asRecord(info?.tokens)
   if (!tokens) return undefined
   const cache = asRecord(tokens.cache)
-  return {
+  const values = {
     total: asNumber(tokens.total),
     input: asNumber(tokens.input),
     output: asNumber(tokens.output),
     reasoning: asNumber(tokens.reasoning),
     cacheRead: asNumber(tokens.cacheRead) ?? asNumber(cache?.read),
     cacheWrite: asNumber(tokens.cacheWrite) ?? asNumber(cache?.write),
-    source: 'reported',
   }
+  return Object.values(values).some((value) => value !== undefined) ? { ...values, source: 'reported' } : undefined
 }
 
 function timeRange(record: Record<string, unknown> | undefined) {
@@ -50,6 +50,17 @@ function partsFromMessage(message: Record<string, unknown>): unknown[] {
 
 function messageInfo(message: Record<string, unknown>): Record<string, unknown> {
   return asRecord(unwrap(message.info)) ?? asRecord(unwrap(message.data)) ?? message
+}
+
+function isUserInput(message: Record<string, unknown>, info: Record<string, unknown>) {
+  if (info.role !== 'user' || info.synthetic === true || info.ignored === true) return false
+  const parts = partsFromMessage(message)
+  if (!parts.length) return !!asString(info.content ?? info.text)?.trim()
+  return parts.some((rawPart) => {
+    const part = asRecord(unwrap(rawPart))
+    if (!part || part.synthetic === true || part.ignored === true) return false
+    return part.type === 'file' || (part.type === 'text' && !!asString(part.text ?? part.content)?.trim())
+  })
 }
 
 function collectMessages(root: unknown): Record<string, unknown>[] {
@@ -83,27 +94,95 @@ function collectParts(root: unknown, messages: Record<string, unknown>[]): Array
   return result
 }
 
+function fileDiffs(value: unknown): FileDiffSummary[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const files: FileDiffSummary[] = []
+  const paths = new Set<string>()
+  for (const item of value) {
+    const record = asRecord(item)
+    const path = asString(record?.file) ?? asString(record?.path)
+    const additions = asNumber(record?.additions)
+    const deletions = asNumber(record?.deletions)
+    if (!path || paths.has(path) || additions === undefined || deletions === undefined
+      || ![additions, deletions].every((count) => Number.isInteger(count) && count >= 0)) return undefined
+    paths.add(path)
+    files.push({ path, additions, deletions, status: asString(record?.status) })
+  }
+  return files
+}
+
+function summarizeDiffs(files: FileDiffSummary[]) {
+  return {
+    additions: files.reduce((total, file) => total + file.additions, 0),
+    deletions: files.reduce((total, file) => total + file.deletions, 0),
+    fileCount: files.length,
+  }
+}
+
+function readChanges(info: Record<string, unknown> | undefined, messages: Record<string, unknown>[]): TraceChanges | undefined {
+  const summary = asRecord(info?.summary)
+  const files = fileDiffs(summary?.diffs ?? (Array.isArray(summary?.files) ? summary.files : unwrap(info?.summary_diffs)))
+  const additions = asNumber(summary?.additions) ?? asNumber(info?.summary_additions)
+  const deletions = asNumber(summary?.deletions) ?? asNumber(info?.summary_deletions)
+  const fileCount = asNumber(summary?.files) ?? asNumber(info?.summary_files)
+  const userMessages = messages.map(messageInfo).filter((message) => message.role === 'user')
+  const snapshot = userMessages.length === 1 ? fileDiffs(asRecord(userMessages[0].summary)?.diffs) : undefined
+  if (additions !== undefined && deletions !== undefined && fileCount !== undefined) {
+    const matching = [files, snapshot].find((candidate) => {
+      if (!candidate) return false
+      const totals = summarizeDiffs(candidate)
+      return totals.additions === additions && totals.deletions === deletions && totals.fileCount === fileCount
+    })
+    return { additions, deletions, fileCount, files: matching, source: 'session' }
+  }
+  if (files) return { ...summarizeDiffs(files), files, source: 'session' }
+  if (snapshot) return { ...summarizeDiffs(snapshot), files: snapshot, source: 'message' }
+}
+
 export function parseOpenCodeJson(root: unknown, fileName: string): SessionTrace {
   const messages = collectMessages(root)
+  const messageStarts = new Map(messages.map((message) => [message, timeRange(messageInfo(message)).startMs]))
+  if ([...messageStarts.values()].every((start) => start !== undefined)) {
+    messages.sort((a, b) => messageStarts.get(a)! - messageStarts.get(b)!)
+  }
   const partEntries = collectParts(root, messages)
-  const messageTokens = messages.map((message) => tokenUsage(messageInfo(message)))
+  const rootRecord = asRecord(root)
+  const sessionInfo = asRecord(rootRecord?.info) ?? asRecord(rootRecord?.session) ?? rootRecord
+  const messageTokens = messages.map((message) => {
+    const info = messageInfo(message)
+    return info.error ? undefined : tokenUsage(info)
+  })
   const steps: TraceStep[] = []
+  const messageOrder = new Map(messages.map((message, index) => [message, index]))
+  const order = new Map<string, number>()
+  const finishedByMessage = new Map<Record<string, unknown>, number>()
+  for (const { part, message } of partEntries) {
+    if (message && part.type === 'step-finish') finishedByMessage.set(message, (finishedByMessage.get(message) ?? 0) + 1)
+  }
 
   for (const message of messages) {
     const info = messageInfo(message)
     const role = asString(info.role)
     const parts = partsFromMessage(message)
-    if (!parts.length && role) {
-      const content = compactText(info.content ?? info.text)
+    if (role && (!parts.length || info.error)) {
+      const error = asRecord(info.error)
+      const content = compactText(info.error ?? info.content ?? info.text)
       const timing = timeRange(info)
+      const id = 'json-' + (steps.length + 1)
+      order.set(id, messageOrder.get(message)! + (parts.length ? 0.5 : 0))
       steps.push({
-        id: `json-${steps.length + 1}`,
+        id,
         index: steps.length + 1,
         type: normalizeStepType(role),
-        label: role,
+        label: asString(error?.name) ?? role,
         content,
+        rawError: info.error,
+        sourceId: asString(info.id),
+        messageId: asString(info.id),
         ...timing,
-        tokens: tokenUsage(info) ?? { source: 'missing' },
+        startMs: info.error ? timing.endMs ?? timing.startMs : timing.startMs,
+        durationMs: info.error ? undefined : timing.durationMs,
+        tokens: (info.error ? undefined : tokenUsage(info)) ?? { source: 'missing' },
         searchText: buildSearchText([role, content]),
       })
     }
@@ -118,14 +197,18 @@ export function parseOpenCodeJson(root: unknown, fileName: string): SessionTrace
     const rawOutput = state?.output ?? part.output
     const toolName = asString(part.tool) ?? asString(state?.tool)
     const status = asString(state?.status) ?? asString(part.status)
-    const title = asString(state?.title) ?? asString(part.title) ?? toolName
-    const timing = timeRange(state ?? part)
+    const title = asString(state?.title) || asString(part.title) || asString(asRecord(rawInput)?.description) || toolName
+    const timings = timeRange(state ?? part)
+    const timing = { ...timings, startMs: timings.startMs ?? timeRange(part).startMs }
     const info = message ? messageInfo(message) : undefined
+    const metadata = asRecord(state?.metadata) ?? asRecord(part.metadata)
     const tokens = type === 'step-finish'
-      ? tokenUsage(part) ?? tokenUsage(info) ?? { source: 'missing' as const }
+      ? tokenUsage(part) ?? (message && finishedByMessage.get(message) === 1 && !info?.error ? tokenUsage(info) : undefined) ?? { source: 'missing' as const }
       : tokenUsage(part) ?? { source: 'missing' as const }
+    const id = 'json-' + (steps.length + 1)
+    order.set(id, message ? messageOrder.get(message)! : messages.length)
     steps.push({
-      id: `json-${steps.length + 1}`,
+      id,
       index: steps.length + 1,
       type,
       label: typeRaw,
@@ -134,6 +217,11 @@ export function parseOpenCodeJson(root: unknown, fileName: string): SessionTrace
       kind: toolName,
       toolName,
       callId: asString(part.callID) ?? asString(part.callId),
+      sourceId: asString(part.id),
+      messageId: asString(info?.id) ?? asString(part.messageID),
+      directory: asString(asRecord(info?.path)?.cwd),
+      exitCode: asNumber(metadata?.exit) ?? asNumber(metadata?.exitCode) ?? asNumber(state?.exitCode) ?? asNumber(part.exitCode),
+      rawError: state?.error ?? part.error,
       content,
       rawInput,
       rawOutput,
@@ -143,15 +231,21 @@ export function parseOpenCodeJson(root: unknown, fileName: string): SessionTrace
     })
   }
 
-  steps.sort((a, b) => (a.startMs ?? Number.MAX_SAFE_INTEGER) - (b.startMs ?? Number.MAX_SAFE_INTEGER) || a.index - b.index)
+  // Exported parts can lack timestamps. Preserve recorded order where request boundaries are present.
+  if (steps.some((step) => step.type === 'step-start' || step.type === 'step-finish' || (step.type === 'assistant' && step.rawError))) {
+    steps.sort((a, b) => order.get(a.id)! - order.get(b.id)! || a.index - b.index)
+  } else {
+    steps.sort((a, b) => (a.startMs ?? Number.MAX_SAFE_INTEGER) - (b.startMs ?? Number.MAX_SAFE_INTEGER) || a.index - b.index)
+  }
   steps.forEach((step, index) => { step.index = index + 1 })
 
-  const rootRecord = asRecord(root)
-  const sessionInfo = asRecord(rootRecord?.info) ?? asRecord(rootRecord?.session) ?? rootRecord
   const messageTimings = messages.map((message) => {
     const info = messageInfo(message)
-    return { role: asString(info.role), ...timeRange(info) }
+    return { role: asString(info.role), isUserInput: isUserInput(message, info), ...timeRange(info) }
   })
+  const userReplyTimesMs = messageTimings.flatMap(({ isUserInput, startMs }) =>
+    isUserInput && startMs !== undefined ? [startMs] : [],
+  )
   const userStarts = messageTimings
     .filter((timing) => timing.role === 'user' && timing.startMs !== undefined)
     .map((timing) => timing.startMs as number)
@@ -168,7 +262,7 @@ export function parseOpenCodeJson(root: unknown, fileName: string): SessionTrace
   const title = asString(sessionInfo?.title) ?? asString(sessionInfo?.name) ?? fileName
   const warnings: string[] = []
   if (!steps.length) warnings.push('JSON 可读取，但没有识别出 OpenCode message/part 结构。')
-  if (!messageTokens.some((usage) => usage?.source === 'reported')) {
+  if (!messageTokens.some((usage) => usage?.source === 'reported') && !steps.some((step) => step.tokens?.source === 'reported')) {
     warnings.push('JSON 中没有识别到 token usage。')
   }
 
@@ -178,16 +272,19 @@ export function parseOpenCodeJson(root: unknown, fileName: string): SessionTrace
     format: partEntries.length ? 'opencode-json' : 'generic-json',
     metadata: {
       startedAtMs: sessionStartMs,
-      model: asString(sessionInfo?.modelID) ?? asString(asRecord(sessionInfo?.model)?.modelID),
-      provider: asString(sessionInfo?.providerID) ?? asString(asRecord(sessionInfo?.model)?.providerID),
+      directory: asString(sessionInfo?.directory),
+      model: asString(sessionInfo?.modelID) ?? asString(asRecord(sessionInfo?.model)?.modelID) ?? asString(asRecord(sessionInfo?.model)?.id),
+      provider: asString(sessionInfo?.providerID) ?? asString(asRecord(sessionInfo?.model)?.providerID) ?? asString(asRecord(sessionInfo?.model)?.provider),
       agent: asString(sessionInfo?.agent),
       durationMs,
       durationSource: durationMs === undefined ? 'missing' : wallClockDurationMs === undefined ? 'step-sum' : 'wall-clock',
       durationStartMs: wallClockDurationMs === undefined ? undefined : firstUserStartMs,
       durationEndMs: wallClockDurationMs === undefined ? undefined : finalAssistantEndMs,
+      userReplyTimesMs,
     },
     steps,
-    tokens: sumTokens(messageTokens),
+    tokens: sumTokens(messageTokens.some(Boolean) ? messageTokens : steps.filter((step) => step.type === 'step-finish').map((step) => step.tokens)),
+    changes: readChanges(sessionInfo, messages),
     warnings,
   }
 }
