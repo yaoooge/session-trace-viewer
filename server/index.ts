@@ -1,6 +1,6 @@
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { extname, join, normalize } from 'node:path'
+import { extname, join, normalize, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getSession, listDatabaseSessions, SessionDatabaseError, SessionNotFoundError } from './sessionSource.js'
 
@@ -67,7 +67,7 @@ async function readSource(request: IncomingMessage) {
 function serveStatic(pathname: string, response: ServerResponse) {
   const relative = pathname === '/' ? 'index.html' : pathname.slice(1)
   const candidate = normalize(join(dist, relative))
-  const insideDist = candidate === dist || candidate.startsWith(`${dist}/`)
+  const insideDist = candidate === dist || candidate.startsWith(`${dist}${sep}`)
   const target = insideDist && existsSync(candidate) && statSync(candidate).isFile()
     ? candidate
     : join(dist, 'index.html')

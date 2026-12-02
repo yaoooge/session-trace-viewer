@@ -19,8 +19,10 @@ JSON 的总耗时优先按“首次用户 Prompt → 最终 assistant 完成”�
 
 ## 本地运行
 
-```bash
-npm install
+使用 Node.js 22.13+（22.x）或 24+。在仓库根目录执行以下命令。`--include=dev` 确保安装开发和构建工具，即使已设置 `NODE_ENV=production`。Windows 上的 `npm ci` 会根据锁文件重新安装当前平台的依赖。
+
+```sh
+npm ci --include=dev
 npm run dev
 ```
 
@@ -29,11 +31,20 @@ npm run dev
 
 在左侧「OpenCode 来源」选择「自定义 SQLite」，填入数据库的绝对路径或 `~/` 路径。侧栏会自动显示最近更新的 5 条会话，点击即可打开。也可以直接输入 ID，或点「浏览会话」，按标题或 ID 搜索更多记录。导入后可在浏览器历史里重新打开。从不同自定义数据库导入的同一 ID 会分别保存。
 
-「默认 OpenCode」的数据库路径为 `~/.local/share/opencode/opencode.db`。如果设置了 `XDG_DATA_HOME`，则使用该目录下的 `opencode/opencode.db`。也可以在启动 API 时设置 `OPENCODE_DB_PATH` 来指定默认数据库，使按 ID 读取和浏览都直接使用该数据库。构建后可通过 `npm start` 在 `http://127.0.0.1:4174` 同时访问页面和 API。
+「默认 OpenCode」的数据库路径为 `~/.local/share/opencode/opencode.db`。如果设置了 `XDG_DATA_HOME`，则使用该目录下的 `opencode/opencode.db`。也可以在启动 API 时设置 `OPENCODE_DB_PATH` 来指定默认数据库，使按 ID 读取和浏览都直接使用该数据库。
+
+## 构建并启动
+
+在仓库根目录安装完整依赖后执行以下命令，再打开 `http://127.0.0.1:4174` 访问页面和 API。
+
+```sh
+npm run build
+npm start
+```
 
 ## 验证
 
-```bash
+```sh
 npm test
 npm run build
 ```

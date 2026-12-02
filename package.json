@@ -3,17 +3,21 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "engines": {
+    "node": "^22.13.0 || >=24.0.0"
+  },
   "scripts": {
-    "dev": "concurrently -k -n api,web -c yellow,blue \"npm:dev:api\" \"npm:dev:web\"",
-    "dev:api": "tsx watch server/index.ts",
-    "dev:web": "vite --host 127.0.0.1",
-    "build": "vue-tsc -b && vite build",
-    "start": "tsx server/index.ts",
-    "preview": "vite preview --host 127.0.0.1",
-    "test": "vitest run"
+    "dev": "node ./node_modules/concurrently/dist/bin/index.js -k -n api,web -c yellow,blue \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:api": "node --watch --import tsx server/index.ts",
+    "dev:web": "node ./node_modules/vite/bin/vite.js --host 127.0.0.1",
+    "build": "node ./node_modules/vue-tsc/bin/vue-tsc.js -b && node ./node_modules/vite/bin/vite.js build",
+    "start": "node --import tsx server/index.ts",
+    "preview": "node ./node_modules/vite/bin/vite.js preview --host 127.0.0.1",
+    "test": "node ./node_modules/vitest/vitest.mjs run"
   },
   "dependencies": {
     "lucide-vue-next": "^0.468.0",
+    "tsx": "^4.23.9",
     "vue": "^3.5.13"
   },
   "devDependencies": {
@@ -21,7 +25,6 @@
     "@vitejs/plugin-vue": "^5.2.1",
     "@vue/tsconfig": "^0.7.0",
     "concurrently": "^10.0.4",
-    "tsx": "^4.23.9",
     "typescript": "~5.7.2",
     "vite": "^6.0.5",
     "vitest": "^2.1.8",
