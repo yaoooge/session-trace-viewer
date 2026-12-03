@@ -1,4 +1,4 @@
-import { asNumber, asRecord, asString, compactText, safeJsonParse } from '@/parser/utils'
+import { asNumber, asRecord, asString, safeJsonParse } from '@/parser/utils'
 import { isFailedStep, toolKey } from './traceSteps'
 import { isExecutionStepGroup } from './stepGroups'
 import type { SessionTrace, TraceStep, TraceStepGroup } from '@/types'
@@ -264,9 +264,4 @@ export function analyzeSession(trace: SessionTrace, groups: TraceStepGroup[]) {
     eventCount: chains.reduce((total, chain) => total + chain.attempts.filter((attempt) => attempt.kind).length, 0),
     coverage: trace.steps.filter((part) => part.type === 'tool').length,
   }
-}
-
-export function evidenceExcerpt(part: TraceStep) {
-  const text = compactText(part.rawError ?? part.rawOutput ?? part.content)
-  return text.length > 2_400 ? text.slice(0, 2_400) + '\n…' : text
 }

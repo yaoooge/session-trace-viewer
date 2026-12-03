@@ -3,6 +3,7 @@ import type { TokenUsage, TraceStep, TraceStepGroup } from '@/types'
 
 export interface StepTokenPoint {
   index: number
+  group: TraceStepGroup
   step: TraceStep
   usage?: TokenUsage
   input?: number
@@ -43,6 +44,7 @@ export function buildStepTokenPoints(groups: TraceStepGroup[]): StepTokenPoint[]
       && (total === base + cache || total === base + cache + (reasoning ?? 0))
     return {
       index: group.index,
+      group,
       step,
       usage,
       input,

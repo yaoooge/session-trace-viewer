@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import { Activity, ArrowRight, ArrowUpRight, Check, Diff, Info, List, Repeat2, Search, TriangleAlert, X } from 'lucide-vue-next'
+import { Activity, ArrowLeft, ArrowRight, ArrowUpRight, Check, Coins, Diff, Info, List, Repeat2, Search, TriangleAlert, X } from 'lucide-vue-next'
+import PartDetails from './PartDetails.vue'
 import StepTokenChart from './StepTokenChart.vue'
-import { analyzeSession, evidenceExcerpt, type DiagnosticChain, type DiagnosticKind, type Evidence, type RepeatGroup, type RepeatReason } from '@/model/sessionAnalysis'
+import TimelineItem from './TimelineItem.vue'
+import { formatTime } from '@/format/time'
+import { analyzeSession, type DiagnosticChain, type DiagnosticKind, type Evidence, type RepeatGroup, type RepeatReason } from '@/model/sessionAnalysis'
 import { buildStepTokenPoints, contextCompactions, largestTokenSteps, type StepTokenMarker, type StepTokenPoint } from '@/model/stepTokenUsage'
 import type { SessionTrace, TraceStep, TraceStepGroup } from '@/types'
 
@@ -40,9 +43,13 @@ type Detail =
   | { type: 'chain'; chain: DiagnosticChain }
   | { type: 'repeat'; group: RepeatGroup }
   | { type: 'file'; path: string; additions?: number; deletions?: number; calls: Evidence[] }
-  | { type: 'part'; evidence: Evidence }
+  | { type: 'part'; evidence: Evidence; initialTab?: 'input' }
   | { type: 'events' | 'definitions' }
 const detail = ref<Detail>()
+const stepTab = ref<'parts' | 'tokens'>('parts')
+const stepPartMaxDuration = computed(() => detail.value?.type === 'point'
+  ? detail.value.point.group.steps.reduce((max, part) => Math.max(max, part.durationMs ?? 0), 0)
+  : 0)
 const stack: Detail[] = []
 const dialog = ref<HTMLDialogElement>()
 const heading = ref<HTMLElement>()
@@ -62,7 +69,7 @@ const detailTitle = computed(() => {
   if (!value) return ''
   if (value.type === 'events') return '诊断事件'
   if (value.type === 'definitions') return '数据口径'
-  if (value.type === 'point') return 'STEP ' + value.point.index + ' Token'
+  if (value.type === 'point') return 'STEP ' + String(value.point.index).padStart(2, '0')
   if (value.type === 'chain') return value.chain.title
   if (value.type === 'repeat') return value.group.kind === 'command' ? '命令重复记录' : '读取重复记录'
   if (value.type === 'file') return value.path.split(/[\\/]/).at(-1)
@@ -81,15 +88,33 @@ const location = computed(() => {
 async function open(value: Detail) {
   if (detail.value) stack.push(detail.value)
   else trigger.value = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+  if (value.type === 'point') stepTab.value = 'parts'
   detail.value = value
   await nextTick()
   if (!dialog.value?.open) dialog.value?.showModal()
   heading.value?.focus()
 }
 
+function openStepPart(part: TraceStep) {
+  if (detail.value?.type !== 'point') return
+  void open({
+    type: 'part',
+    evidence: { part, step: detail.value.point.index },
+    initialTab: part.rawInput === undefined ? undefined : 'input',
+  })
+}
+
 async function back() {
+  const leaving = detail.value
   detail.value = stack.pop()
   await nextTick()
+  if (detail.value?.type === 'point' && leaving?.type === 'part') {
+    const row = document.getElementById('analysis-part-' + leaving.evidence.part.id)
+    if (row) {
+      row.focus()
+      return
+    }
+  }
   heading.value?.focus()
 }
 
@@ -210,8 +235,15 @@ function selectEvidence(tab: typeof evidenceTab.value, scroll = false) {
 
     <dialog ref="dialog" class="workspace-drawer process-drawer" aria-labelledby="process-detail-heading" @close="closed" @click.self="dialog?.close()">
       <template v-if="detail">
-        <header class="drawer-heading"><h2 id="process-detail-heading" ref="heading" tabindex="-1">{{ detailTitle }}</h2><button class="table-icon" type="button" aria-label="关闭分析详情" @click="dialog?.close()"><X :size="18" /></button></header>
-        <div class="drawer-body">
+        <header class="drawer-heading">
+          <div>
+            <p v-if="detail.type === 'part'" class="eyebrow">{{ label(detail.evidence) }}</p>
+            <h2 id="process-detail-heading" ref="heading" tabindex="-1">{{ detailTitle }}</h2>
+            <p v-if="detail.type === 'point'" class="process-step-title">{{ detail.point.group.title }}</p>
+          </div>
+          <button class="table-icon" type="button" aria-label="关闭分析详情" @click="dialog?.close()"><X :size="18" /></button>
+        </header>
+        <div class="drawer-body" :class="{ 'process-part-body': detail.type === 'part' }">
           <template v-if="detail.type === 'definitions'">
             <dl class="process-definitions">
               <dt>重复动作</dt><dd>读取按路径和范围分组，命令按工作目录和原文分组。每组从第二次起计入重复。已识别读 {{ analysis.counts.read.recognized }} / {{ analysis.counts.read.seen }}，命令 {{ analysis.counts.command.recognized }} / {{ analysis.counts.command.seen }}。</dd>
@@ -240,8 +272,30 @@ function selectEvidence(tab: typeof evidenceTab.value, scroll = false) {
             <ul class="process-detail-list"><li v-for="call in detail.calls" :key="call.part.id"><div><strong>{{ label(call) }}</strong><small>{{ displayName(call.part) }}</small></div><button class="process-text-button" type="button" @click="open({type:'part',evidence:call})">证据 <ArrowUpRight :size="13" /></button></li></ul>
           </template>
           <template v-else-if="detail.type === 'point'">
-            <p class="process-detail-summary">{{ label({part:detail.point.step,step:detail.point.index}) }}</p>
-            <dl class="process-values">
+            <dl class="process-step-summary">
+              <div><dt>PART</dt><dd>{{ n(detail.point.group.steps.length) }}</dd></div>
+              <div><dt>工具调用</dt><dd>{{ n(detail.point.group.toolCount) }} 次</dd></div>
+              <div><dt>耗时</dt><dd>{{ detail.point.group.durationMs === undefined ? '未提供' : n(detail.point.group.durationMs) + ' ms' }}</dd></div>
+            </dl>
+            <p v-if="detail.point.group.startMs !== undefined || detail.point.group.endMs !== undefined" class="process-detail-summary mono" aria-label="STEP 起止时间">
+              {{ formatTime(detail.point.group.startMs) }} → {{ formatTime(detail.point.group.endMs) }}
+            </p>
+            <div class="process-tabs process-step-tabs" role="group" aria-label="STEP 详情">
+              <button type="button" :aria-pressed="stepTab === 'parts'" @click="stepTab = 'parts'"><List :size="15" /> PART 列表</button>
+              <button type="button" :aria-pressed="stepTab === 'tokens'" @click="stepTab = 'tokens'"><Coins :size="15" /> Token</button>
+            </div>
+            <ul v-if="stepTab === 'parts'" class="process-step-parts" aria-label="STEP 的 PART">
+              <li v-for="part in detail.point.group.steps" :key="part.id">
+                <TimelineItem
+                  :id="'analysis-part-' + part.id"
+                  :step="part"
+                  :selected="false"
+                  :max-duration="stepPartMaxDuration"
+                  @select="openStepPart"
+                />
+              </li>
+            </ul>
+            <dl v-else class="process-values process-step-tokens">
               <dt>上报总量</dt><dd>{{ n(detail.point.total) }}</dd>
               <dt>扣除缓存读</dt><dd>{{ n(detail.point.withoutCacheRead) }}</dd>
               <dt>观测输入</dt><dd>{{ n(detail.point.context) }}</dd>
@@ -251,17 +305,17 @@ function selectEvidence(tab: typeof evidenceTab.value, scroll = false) {
               <dt>输出</dt><dd>{{ n(detail.point.usage?.output) }}</dd>
               <dt>推理</dt><dd>{{ n(detail.point.usage?.reasoning) }}</dd>
             </dl>
-            <p v-if="detail.point.step.sourceId" class="process-detail-summary mono">{{ detail.point.step.sourceId }}</p>
           </template>
           <template v-else-if="detail.type === 'part'">
-            <p class="process-detail-summary">{{ label(detail.evidence) }} · {{ detail.evidence.part.status || '状态未提供' }}</p>
-            <dl class="process-values"><dt>退出码</dt><dd>{{ n(detail.evidence.part.exitCode) }}</dd><dt>耗时</dt><dd>{{ detail.evidence.part.durationMs === undefined ? '未提供' : n(detail.evidence.part.durationMs) + ' ms' }}</dd></dl>
-            <pre>{{ evidenceExcerpt(detail.evidence.part) || '无输出摘录' }}</pre>
-            <p v-if="detail.evidence.part.sourceId || detail.evidence.part.callId" class="process-detail-summary mono">{{ detail.evidence.part.sourceId || detail.evidence.part.callId }}</p>
+            <PartDetails
+              :key="detail.evidence.part.id"
+              :step="detail.evidence.part"
+              :initial-tab="detail.initialTab ?? (detail.evidence.part.rawError == null && detail.evidence.part.rawOutput !== undefined ? 'output' : 'content')"
+            />
           </template>
         </div>
         <footer class="drawer-footer">
-          <button v-if="stack.length" type="button" class="button secondary" @click="back">返回上一级</button>
+          <button v-if="stack.length" type="button" class="button secondary" @click="back"><ArrowLeft :size="14" /> 返回上一级</button>
           <button v-if="location" type="button" class="button primary" @click="jump(location)"><List :size="15" /> 定位到执行时间线</button>
           <button v-else-if="!stack.length" type="button" class="button secondary" @click="dialog?.close()">关闭</button>
         </footer>
