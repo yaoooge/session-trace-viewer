@@ -9,6 +9,7 @@ const SessionComparisonChart = defineAsyncComponent(() => import('@/components/S
 const props = defineProps<{ group: StoredSessionGroup; sessions: ComparisonSession[]; error?: string; busy: boolean; removedTitle?: string }>()
 const toolMetric = defineModel<ToolMetric>('toolMetric', { required: true })
 const tab = defineModel<'metrics' | 'tools'>('tab', { required: true })
+const excludedIds = defineModel<Set<string>>('excludedIds', { required: true })
 const emit = defineEmits<{
   add: []
   edit: []
@@ -19,13 +20,32 @@ const emit = defineEmits<{
   openTimeline: [session: StoredSession, tool?: string | null, failedOnly?: boolean]
 }>()
 
-const baselineId = computed(() => props.group.baselineId)
-const tools = computed(() => tab.value === 'tools' ? compareTools(props.sessions, toolMetric.value, baselineId.value) : [])
+const colors = computed(() => new Map(props.sessions.map(({ session }, index) => [session.id, comparisonColor(index)])))
+const selected = computed(() => props.sessions.filter(({ session }) => !excludedIds.value.has(session.id)))
+const baselineId = computed(() => {
+  const preferredId = props.group.baselineId
+  return selected.value.find(({ session }) => session.id === preferredId)?.session.id ?? selected.value[0]?.session.id
+})
+const tools = computed(() => tab.value === 'tools' && selected.value.length >= 2
+  ? compareTools(selected.value, toolMetric.value, baselineId.value)
+  : [],
+)
 const numbers = new Intl.NumberFormat('zh-CN')
 const signs = new Intl.NumberFormat('zh-CN', { signDisplay: 'exceptZero' })
 
 function shortId(session: StoredSession) {
   return session.id.length > 10 ? `…${session.id.slice(-8)}` : session.id
+}
+
+function selectSession(id: string, checked: boolean) {
+  const next = new Set(excludedIds.value)
+  if (checked) next.delete(id)
+  else next.add(id)
+  excludedIds.value = next
+}
+
+function selectAll(checked: boolean) {
+  excludedIds.value = new Set(checked ? [] : props.sessions.map(({ session }) => session.id))
 }
 </script>
 
@@ -43,16 +63,24 @@ function shortId(session: StoredSession) {
     </header>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p>
     <section class="group-members" aria-labelledby="group-members-heading">
-      <header><h3 id="group-members-heading">组内会话</h3><span>{{ sessions.length }} 条</span></header>
+      <header>
+        <h3 id="group-members-heading">组内会话</h3>
+        <span role="status">已选 {{ selected.length }} / {{ sessions.length }} 条</span>
+        <label v-if="sessions.length" class="group-select-all">
+          <input type="checkbox" :checked="selected.length === sessions.length" :indeterminate="selected.length > 0 && selected.length < sessions.length" @change="selectAll(($event.target as HTMLInputElement).checked)" />
+          全选
+        </label>
+      </header>
       <div v-if="removedTitle" class="group-removal-notice">
         <span role="status">已移除「{{ removedTitle }}」</span>
         <button type="button" class="button secondary" :disabled="busy" @click="emit('undo')">撤销</button>
       </div>
       <ul v-if="sessions.length" class="group-member-list" :tabindex="sessions.length > 4 ? 0 : undefined">
-        <li v-for="({ session, model }, index) in sessions" :key="session.id" :class="{ 'group-member-baseline': session.id === baselineId }">
-          <span class="comparison-swatch" :style="{ backgroundColor: comparisonColor(index) }" aria-hidden="true" />
+        <li v-for="{ session, model } in sessions" :key="session.id" :class="{ 'group-member-baseline': session.id === baselineId, 'group-member-excluded': excludedIds.has(session.id) }">
+          <input class="group-member-check" type="checkbox" :aria-label="'对比 ' + session.title" :checked="!excludedIds.has(session.id)" @change="selectSession(session.id, ($event.target as HTMLInputElement).checked)" />
           <div class="group-member-info">
             <div>
+              <span class="comparison-swatch" :style="{ backgroundColor: colors.get(session.id) }" aria-hidden="true" />
               <button class="group-member-name" type="button" :title="session.title" @click="emit('openSession', session)">{{ session.title }}</button>
               <span v-if="session.id === baselineId" class="group-baseline-tag">基准</span>
             </div>
@@ -72,17 +100,21 @@ function shortId(session: StoredSession) {
         <button type="button" :aria-current="tab === 'metrics' ? 'page' : undefined" @click="tab = 'metrics'"><ChartNoAxesColumnIncreasing :size="15" /> 指标对比</button>
         <button type="button" :aria-current="tab === 'tools' ? 'page' : undefined" @click="tab = 'tools'"><Wrench :size="15" /> 工具差异</button>
       </nav>
-      <section v-if="tab === 'metrics'" class="panel comparison-chart-panel" aria-labelledby="comparison-metric-heading">
+      <div v-if="selected.length < 2" class="panel empty-state group-empty" role="status">
+        <ChartNoAxesColumnIncreasing :size="25" />
+        <h3>至少勾选 2 条会话才能对比</h3>
+      </div>
+      <section v-else-if="tab === 'metrics'" class="panel comparison-chart-panel" aria-labelledby="comparison-metric-heading">
         <div class="comparison-controls">
           <div><h3 id="comparison-metric-heading">指标概览</h3><p>100% 为各指标同口径最大值</p></div>
           <label class="comparison-baseline">
             <span>对比基准</span>
             <select :value="baselineId" :disabled="busy" @change="emit('baseline', ($event.target as HTMLSelectElement).value)">
-              <option v-for="{ session } in sessions" :key="session.id" :value="session.id">{{ session.title }} · {{ shortId(session) }}</option>
+              <option v-for="{ session } in selected" :key="session.id" :value="session.id">{{ session.title }} · {{ shortId(session) }}</option>
             </select>
           </label>
         </div>
-        <SessionComparisonChart :sessions="sessions" :baseline-id="baselineId" @open-timeline="emit('openTimeline', $event)" />
+        <SessionComparisonChart :sessions="selected" :baseline-id="baselineId" :colors="colors" @open-timeline="emit('openTimeline', $event)" />
       </section>
 
       <section v-else class="panel comparison-tool-section" aria-labelledby="comparison-tools-heading">
@@ -92,7 +124,7 @@ function shortId(session: StoredSession) {
           <label class="comparison-baseline">
             <span>对比基准</span>
             <select :value="baselineId" :disabled="busy" @change="emit('baseline', ($event.target as HTMLSelectElement).value)">
-              <option v-for="{ session } in sessions" :key="session.id" :value="session.id">{{ session.title }} · {{ shortId(session) }}</option>
+              <option v-for="{ session } in selected" :key="session.id" :value="session.id">{{ session.title }} · {{ shortId(session) }}</option>
             </select>
           </label>
           <label v-if="tools.length" class="comparison-baseline">
@@ -105,12 +137,12 @@ function shortId(session: StoredSession) {
           </div>
         </div>
         <div v-if="tools.length" class="comparison-table-scroll" tabindex="0" role="region" aria-label="工具差异表">
-          <table class="comparison-table" :style="{ minWidth: `${120 + sessions.length * 155}px` }">
+          <table class="comparison-table" :style="{ minWidth: `${120 + selected.length * 155}px` }">
             <thead>
               <tr>
                 <th scope="col">工具</th>
-                <th v-for="({ session }, index) in sessions" :key="session.id" scope="col" :title="session.id">
-                  <span class="comparison-swatch" :style="{ backgroundColor: comparisonColor(index) }" aria-hidden="true" />
+                <th v-for="{ session } in selected" :key="session.id" scope="col" :title="session.id">
+                  <span class="comparison-swatch" :style="{ backgroundColor: colors.get(session.id) }" aria-hidden="true" />
                   <span>{{ session.title }}</span>
                   <small>{{ shortId(session) }}<template v-if="session.id === baselineId"> · 基准</template></small>
                 </th>

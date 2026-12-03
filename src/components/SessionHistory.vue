@@ -2,7 +2,7 @@
 import { computed, nextTick, ref } from 'vue'
 import { Check, FileJson2, FileText, FolderPlus, History, Inbox, Pencil, Plus, Search, Trash2, X } from 'lucide-vue-next'
 import { formatDateTime } from '@/format/time'
-import type { StoredSession } from '@/types'
+import { isDatabaseSession, type StoredSession } from '@/types'
 
 const props = defineProps<{
   sessions: StoredSession[]
@@ -89,7 +89,17 @@ function submitRename(session: StoredSession) {
       </div>
       <div v-if="visibleSessions.length" class="history-table-scroll" role="region" aria-label="会话历史列表" tabindex="0">
         <table class="history-table">
-          <thead><tr><th scope="col" class="history-choice"><input type="checkbox" aria-label="选择筛选结果" :checked="visibleSelected === visibleSessions.length" :indeterminate="visibleSelected > 0 && visibleSelected < visibleSessions.length" @change="selectSessions(visibleSessions.map(({ id }) => id), ($event.target as HTMLInputElement).checked)" /></th><th scope="col">会话</th><th scope="col">来源</th><th scope="col">导入时间</th><th scope="col" class="numeric-cell">STEP</th><th scope="col" class="numeric-cell">操作</th></tr></thead>
+          <thead>
+            <tr>
+              <th scope="col" class="history-choice"><input type="checkbox" aria-label="选择筛选结果" :checked="visibleSelected === visibleSessions.length" :indeterminate="visibleSelected > 0 && visibleSelected < visibleSessions.length" @change="selectSessions(visibleSessions.map(({ id }) => id), ($event.target as HTMLInputElement).checked)" /></th>
+              <th scope="col">会话</th>
+              <th scope="col">来源</th>
+              <th scope="col" class="history-database">数据库来源</th>
+              <th scope="col">导入时间</th>
+              <th scope="col" class="numeric-cell">STEP</th>
+              <th scope="col" class="numeric-cell">操作</th>
+            </tr>
+          </thead>
           <tbody>
             <tr v-for="session in visibleSessions" :key="session.id">
               <td class="history-choice">
@@ -104,9 +114,14 @@ function submitRename(session: StoredSession) {
                 <button v-else class="history-open" type="button" @click="emit('open', session)">
                   <component :is="session.format === 'harmonybot-markdown' ? FileText : FileJson2" :size="15" /> {{ session.title }}
                 </button>
-                <small :title="session.databasePath">{{ session.fileName }}</small>
+                <small>{{ session.fileName }}</small>
               </th>
               <td><span class="source-tag" :class="session.format">{{ sourceNames[session.format] }}</span></td>
+              <td class="history-database">
+                <span v-if="session.databasePath" class="history-database-path">{{ session.databasePath }}</span>
+                <span v-else-if="isDatabaseSession(session)" title="该记录未保存数据库路径">默认 OpenCode</span>
+                <span v-else>-</span>
+              </td>
               <td class="history-date">{{ formatDateTime(session.uploadedAt) }}</td>
               <td class="numeric-cell">{{ session.stepCount.toLocaleString('zh-CN') }}</td>
               <td>

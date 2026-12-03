@@ -44,6 +44,7 @@ import { summarizeSession, type ComparisonSession, type ToolMetric } from '@/mod
 import { isFailedStep, toolKey } from '@/model/traceSteps'
 import { addStoredGroupSessions, createStoredGroup, deleteStoredGroup, deleteStoredSession, listStoredGroups, listStoredSessions, renameStoredSession, saveStoredSession, updateStoredGroup } from '@/storage/sessionStore'
 import type { TraceTaskPhase } from '@/model/taskPhases'
+import { isDatabaseSession } from '@/types'
 import type { SessionTrace, StepType, StoredSession, StoredSessionGroup, TraceStep, TraceStepGroup } from '@/types'
 
 const SessionProcess = defineAsyncComponent(() => import('@/components/SessionProcess.vue'))
@@ -72,6 +73,7 @@ const groupListError = ref('')
 const activeGroupId = ref<string>()
 const comparisonTab = ref<'metrics' | 'tools'>('metrics')
 const comparisonToolMetric = ref<ToolMetric>('calls')
+const excludedComparisonIds = ref(new Set<string>())
 const activeGroup = computed(() => groups.value.find(({ id }) => id === activeGroupId.value))
 const importGroupId = ref<string>()
 const importGroup = computed(() => groups.value.find(({ id }) => id === importGroupId.value))
@@ -99,7 +101,9 @@ const traceHeading = ref<HTMLElement>()
 const removeDialog = ref<HTMLDialogElement>()
 const pendingRemoval = ref<StoredSession>()
 const removing = ref(false)
-const importedPaths = computed(() => storedSessions.value.flatMap(({ databasePath }) => databasePath ? [databasePath] : []))
+const importedPaths = computed(() => storedSessions.value.flatMap(({ id, databasePath }) =>
+  databasePath && id.includes(':') ? [databasePath] : [],
+))
 const traceFormat = computed(() => {
   if (trace.value?.format === 'opencode-json') return 'OpenCode JSON'
   if (trace.value?.format === 'harmonybot-markdown') return 'HarmonyBot Markdown'
@@ -257,7 +261,7 @@ async function loadSessionId(sessionId: string, database?: SessionDatabaseSource
     const { content, databasePath } = await fetchSessionById(sessionId, database)
     const customPath = database?.path ? databasePath ?? database.path : undefined
     const storedId = customPath ? `${sessionId}:${await contentId(customPath)}` : sessionId
-    await loadContent(content, `${sessionId}.json`, new Blob([content]).size, storedId, customPath)
+    await loadContent(content, `${sessionId}.json`, new Blob([content]).size, storedId, databasePath ?? customPath)
   } catch (cause) {
     sessionIdError.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -491,6 +495,7 @@ async function showWorkspace(destination: 'history' | 'groups', groupId?: string
   if (groupId !== activeGroupId.value) {
     comparisonTab.value = 'metrics'
     comparisonToolMetric.value = 'calls'
+    excludedComparisonIds.value = new Set()
   }
   activeGroupId.value = groupId
   trace.value = undefined
@@ -599,19 +604,34 @@ function toggleAllTaskPhases() {
   expandedTaskPhaseIds.value = next
 }
 
+function recoverDatabasePath(session: StoredSession): string | undefined {
+  if (!isDatabaseSession(session)) return
+  try {
+    const data = JSON.parse(session.content) as { _viewer?: { database?: unknown } } | null
+    const path = data?._viewer?.database
+    return typeof path === 'string' && path.trim() ? path : undefined
+  } catch {
+    return undefined
+  }
+}
+
 async function readSessions() {
   const sessions = await listStoredSessions()
   const previous = sessionsById.value
   return sessions.map((session) => {
     const old = previous.get(session.id)
+    const databasePath = session.databasePath ?? (old?.content === session.content ? old.databasePath : recoverDatabasePath(session))
+    let stepCount = session.stepCount
     try {
-      const stepCount = old?.content === session.content
+      stepCount = old?.content === session.content
         ? old.stepCount
         : countTraceSteps(parseSession(session.content, session.fileName).steps)
-      return stepCount === session.stepCount ? session : { ...session, stepCount }
     } catch {
-      return session
+      // An unreadable trace still belongs in history with its stored STEP count.
     }
+    return stepCount === session.stepCount && databasePath === session.databasePath
+      ? session
+      : { ...session, stepCount, databasePath }
   })
 }
 
@@ -692,6 +712,7 @@ onMounted(async () => {
       :key="activeGroup.id"
       v-model:tab="comparisonTab"
       v-model:tool-metric="comparisonToolMetric"
+      v-model:excluded-ids="excludedComparisonIds"
       :group="activeGroup"
       :sessions="comparisonSessions"
       :error="error"

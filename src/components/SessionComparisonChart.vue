@@ -6,7 +6,6 @@ import { BarChart, type BarSeriesOption } from 'echarts/charts'
 import { GridComponent, TooltipComponent, type GridComponentOption, type TooltipComponentOption } from 'echarts/components'
 import { SVGRenderer } from 'echarts/renderers'
 import { formatDateTime } from '@/format/time'
-import { comparisonColor } from '@/format/chartColors'
 import { buildComparisonChart, type ComparisonMetric, type ComparisonSession } from '@/model/sessionComparison'
 import type { StoredSession } from '@/types'
 
@@ -16,7 +15,7 @@ type ChartOption = ComposeOption<BarSeriesOption | GridComponentOption | Tooltip
 type MetricColumn = ReturnType<typeof buildComparisonChart>[number]
 type MetricRow = MetricColumn['rows'][number]
 
-const props = defineProps<{ sessions: ComparisonSession[]; baselineId?: string }>()
+const props = defineProps<{ sessions: ComparisonSession[]; baselineId?: string; colors: ReadonlyMap<string, string> }>()
 const emit = defineEmits<{ openTimeline: [session: StoredSession] }>()
 const chartHost = ref<HTMLDivElement>()
 const columns = computed(() => buildComparisonChart(props.sessions, props.baselineId))
@@ -64,14 +63,14 @@ function tooltipContent(column: MetricColumn) {
   const heading = document.createElement('strong')
   heading.textContent = column.label
   content.append(heading)
-  column.rows.forEach((row, index) => {
+  column.rows.forEach((row) => {
+    const { session } = row.entry
     const line = document.createElement('div')
     line.className = 'comparison-tooltip-row'
     const swatch = document.createElement('span')
     swatch.className = 'comparison-swatch'
-    swatch.style.backgroundColor = comparisonColor(index)
+    swatch.style.backgroundColor = props.colors.get(session.id) ?? ''
     const text = document.createElement('span')
-    const { session } = row.entry
     text.textContent = `${session.title} · ${shortId(session.id)}  ${valueText(column.metric, row)}`
     const detail = document.createElement('small')
     detail.textContent = [row.source, deltaText(column.metric, row), row.value !== undefined && row.percent === null ? '未绘制' : '']
@@ -115,7 +114,7 @@ function render() {
       name: session.title,
       type: 'bar',
       barMaxWidth: 28,
-      itemStyle: { color: comparisonColor(index), borderRadius: [3, 3, 0, 0] },
+      itemStyle: { color: props.colors.get(session.id), borderRadius: [3, 3, 0, 0] },
       data: columns.value.map(({ rows }) => rows[index].percent),
     })),
   }
@@ -129,7 +128,7 @@ onMounted(() => {
   observer = new ResizeObserver(() => chart?.resize())
   observer.observe(chartHost.value)
 })
-watch(columns, render, { flush: 'post' })
+watch([columns, () => props.colors], render, { flush: 'post' })
 onBeforeUnmount(() => {
   observer?.disconnect()
   chart?.dispose()
@@ -143,9 +142,9 @@ onBeforeUnmount(() => {
       <div ref="chartHost" class="comparison-chart-plot" :style="{ minWidth: `${60 + sessions.length * 70}px` }" aria-hidden="true" />
     </div>
     <ul class="comparison-legend" aria-label="对比 Session">
-      <li v-for="(entry, index) in sessions" :key="entry.session.id">
+      <li v-for="entry in sessions" :key="entry.session.id">
         <button type="button" :title="sessionDetails(entry)" @click="emit('openTimeline', entry.session)">
-          <span class="comparison-swatch" :style="{ backgroundColor: comparisonColor(index) }" aria-hidden="true" />
+          <span class="comparison-swatch" :style="{ backgroundColor: colors.get(entry.session.id) }" aria-hidden="true" />
           <strong>{{ entry.session.title }}</strong>
           <small>{{ shortId(entry.session.id) }}<template v-if="entry.session.id === baselineId"> · 基准</template></small>
           <ArrowUpRight :size="13" aria-hidden="true" />
@@ -159,8 +158,8 @@ onBeforeUnmount(() => {
           <thead>
             <tr>
               <th scope="col">指标</th>
-              <th v-for="({ session }, index) in sessions" :key="session.id" scope="col">
-                <span class="comparison-swatch" :style="{ backgroundColor: comparisonColor(index) }" aria-hidden="true" />
+              <th v-for="{ session } in sessions" :key="session.id" scope="col">
+                <span class="comparison-swatch" :style="{ backgroundColor: colors.get(session.id) }" aria-hidden="true" />
                 {{ session.title }} <small>{{ shortId(session.id) }}</small>
               </th>
             </tr>

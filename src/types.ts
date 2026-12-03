@@ -126,3 +126,7 @@ export interface StoredSession {
   content: string
   databasePath?: string
 }
+
+export function isDatabaseSession(session: StoredSession): boolean {
+  return session.id.startsWith('ses_')
+}
