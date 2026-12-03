@@ -106,6 +106,15 @@ export interface StepFilter {
   onlyFailed: boolean
 }
 
+export interface StoredSessionGroup {
+  id: string
+  name: string
+  description: string
+  sessionIds: string[]
+  baselineId?: string
+  createdAt: number
+}
+
 export interface StoredSession {
   id: string
   fileName: string

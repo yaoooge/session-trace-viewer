@@ -3,8 +3,6 @@ import { countTraceSteps } from '@/model/stepGroups'
 import { isFailedStep, toolKey } from '@/model/traceSteps'
 import type { SessionTrace, StoredSession } from '@/types'
 
-export const comparisonLimit = 6
-
 export const comparisonMetrics = {
   duration: '耗时',
   tokens: '总 Token',
@@ -111,7 +109,7 @@ export function compareMetric(sessions: ComparisonSession[], metric: ComparisonM
   return [...groups.entries()].map(([source, rows]) => ({
     source,
     rows,
-    max: Math.max(0, ...rows.map(({ value }) => value ?? 0)),
+    max: rows.reduce((max, { value }) => Math.max(max, value ?? 0), 0),
   }))
 }
 
@@ -146,8 +144,8 @@ export function compareTools(sessions: ComparisonSession[], metric: ToolMetric, 
         : undefined
       return { session, counts, delta }
     })
-    const change = Math.max(0, ...cells.map(({ delta }) => Math.abs(delta?.[metric] ?? 0)))
-    const largest = Math.max(0, ...cells.map(({ counts }) => counts?.[metric] ?? 0))
+    const change = cells.reduce((max, { delta }) => Math.max(max, Math.abs(delta?.[metric] ?? 0)), 0)
+    const largest = cells.reduce((max, { counts }) => Math.max(max, counts?.[metric] ?? 0), 0)
     return { name, cells, change, largest }
   }).sort((a, b) => b.change - a.change || b.largest - a.largest || (a.name ?? '').localeCompare(b.name ?? ''))
 }

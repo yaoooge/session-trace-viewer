@@ -6,7 +6,7 @@ import { BarChart, type BarSeriesOption } from 'echarts/charts'
 import { GridComponent, TooltipComponent, type GridComponentOption, type TooltipComponentOption } from 'echarts/components'
 import { SVGRenderer } from 'echarts/renderers'
 import { formatDateTime } from '@/format/time'
-import { comparisonColors } from '@/format/chartColors'
+import { comparisonColor } from '@/format/chartColors'
 import { buildComparisonChart, type ComparisonMetric, type ComparisonSession } from '@/model/sessionComparison'
 import type { StoredSession } from '@/types'
 
@@ -69,7 +69,7 @@ function tooltipContent(column: MetricColumn) {
     line.className = 'comparison-tooltip-row'
     const swatch = document.createElement('span')
     swatch.className = 'comparison-swatch'
-    swatch.style.backgroundColor = comparisonColors[index]
+    swatch.style.backgroundColor = comparisonColor(index)
     const text = document.createElement('span')
     const { session } = row.entry
     text.textContent = `${session.title} · ${shortId(session.id)}  ${valueText(column.metric, row)}`
@@ -115,7 +115,7 @@ function render() {
       name: session.title,
       type: 'bar',
       barMaxWidth: 28,
-      itemStyle: { color: comparisonColors[index], borderRadius: [3, 3, 0, 0] },
+      itemStyle: { color: comparisonColor(index), borderRadius: [3, 3, 0, 0] },
       data: columns.value.map(({ rows }) => rows[index].percent),
     })),
   }
@@ -139,26 +139,28 @@ onBeforeUnmount(() => {
 <template>
   <figure class="comparison-chart" aria-labelledby="comparison-chart-heading">
     <figcaption class="sr-only" id="comparison-chart-heading">五项指标对比柱状图，100% 为各指标同口径最大值</figcaption>
+    <div class="comparison-chart-scroll" tabindex="0" role="region" aria-label="指标对比图">
+      <div ref="chartHost" class="comparison-chart-plot" :style="{ minWidth: `${60 + sessions.length * 70}px` }" aria-hidden="true" />
+    </div>
     <ul class="comparison-legend" aria-label="对比 Session">
       <li v-for="(entry, index) in sessions" :key="entry.session.id">
         <button type="button" :title="sessionDetails(entry)" @click="emit('openTimeline', entry.session)">
-          <span class="comparison-swatch" :style="{ backgroundColor: comparisonColors[index] }" aria-hidden="true" />
+          <span class="comparison-swatch" :style="{ backgroundColor: comparisonColor(index) }" aria-hidden="true" />
           <strong>{{ entry.session.title }}</strong>
           <small>{{ shortId(entry.session.id) }}<template v-if="entry.session.id === baselineId"> · 基准</template></small>
           <ArrowUpRight :size="13" aria-hidden="true" />
         </button>
       </li>
     </ul>
-    <div ref="chartHost" class="comparison-chart-plot" aria-hidden="true" />
-    <details class="comparison-metric-details">
-      <summary>原始值与基准差</summary>
+    <section class="comparison-metric-details" aria-labelledby="comparison-values-heading">
+      <h3 id="comparison-values-heading">原始值与基准差</h3>
       <div class="comparison-table-scroll" tabindex="0" role="region" aria-label="指标原始值与基准差">
-        <table class="comparison-table">
+        <table class="comparison-table" :style="{ minWidth: `${120 + sessions.length * 155}px` }">
           <thead>
             <tr>
               <th scope="col">指标</th>
               <th v-for="({ session }, index) in sessions" :key="session.id" scope="col">
-                <span class="comparison-swatch" :style="{ backgroundColor: comparisonColors[index] }" aria-hidden="true" />
+                <span class="comparison-swatch" :style="{ backgroundColor: comparisonColor(index) }" aria-hidden="true" />
                 {{ session.title }} <small>{{ shortId(session.id) }}</small>
               </th>
             </tr>
@@ -175,6 +177,6 @@ onBeforeUnmount(() => {
           </tbody>
         </table>
       </div>
-    </details>
+    </section>
   </figure>
 </template>

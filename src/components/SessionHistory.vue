@@ -1,13 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import { ChartNoAxesColumn, Check, FileJson2, FileText, Inbox, Pencil, Plus, Search, Trash2, X } from 'lucide-vue-next'
-import { comparisonLimit } from '@/model/sessionComparison'
+import { Check, FileJson2, FileText, FolderPlus, History, Inbox, Pencil, Plus, Search, Trash2, X } from 'lucide-vue-next'
 import { formatDateTime } from '@/format/time'
 import type { StoredSession } from '@/types'
 
 const props = defineProps<{
   sessions: StoredSession[]
-  comparisonIds: string[]
   loading: boolean
   error: string
 }>()
@@ -15,10 +13,11 @@ const emit = defineEmits<{
   open: [session: StoredSession]
   rename: [session: StoredSession, title: string]
   remove: [session: StoredSession]
-  toggleComparison: [id: string]
-  compare: []
+  addToGroup: [ids: string[]]
   import: []
 }>()
+const selectedIds = defineModel<string[]>('selectedIds', { required: true })
+const selected = computed(() => new Set(selectedIds.value))
 
 const sourceNames: Record<StoredSession['format'], string> = {
   'opencode-json': 'OpenCode JSON',
@@ -37,6 +36,16 @@ const visibleSessions = computed(() => {
     && [session.title, session.fileName, session.id].some((value) => value.toLowerCase().includes(filter)),
   )
 })
+const visibleSelected = computed(() => visibleSessions.value.filter(({ id }) => selected.value.has(id)).length)
+
+function selectSessions(ids: string[], checked: boolean) {
+  const next = new Set(selectedIds.value)
+  for (const id of ids) {
+    if (checked) next.add(id)
+    else next.delete(id)
+  }
+  selectedIds.value = [...next]
+}
 
 async function startRename(session: StoredSession) {
   renaming.value = session.id
@@ -56,9 +65,8 @@ function submitRename(session: StoredSession) {
 <template>
   <section class="session-history" aria-labelledby="history-heading">
     <header class="page-heading">
-      <h2 id="history-heading" tabindex="-1">会话历史</h2>
+      <div class="group-page-title"><span class="file-icon"><History :size="20" /></span><h2 id="history-heading" tabindex="-1">历史会话</h2></div>
       <div class="workspace-actions">
-        <button class="button secondary" type="button" :disabled="comparisonIds.length < 2" @click="emit('compare')"><ChartNoAxesColumn :size="15" /> 对比所选</button>
         <button class="button primary" type="button" @click="emit('import')"><Plus :size="16" /> 导入会话</button>
       </div>
     </header>
@@ -74,15 +82,18 @@ function submitRename(session: StoredSession) {
           <option value="">全部来源</option>
           <option v-for="(label, format) in sourceNames" :key="format" :value="format">{{ label }}</option>
         </select>
-        <span role="status">{{ visibleSessions.length }} 条会话 · 已选 {{ comparisonIds.length }} 条</span>
+        <div class="history-selection">
+          <span role="status">{{ selectedIds.length ? `已选 ${selectedIds.length} 条` : `${visibleSessions.length} 条会话` }}</span>
+          <button class="button secondary" type="button" :disabled="!selectedIds.length" @click="emit('addToGroup', selectedIds)"><FolderPlus :size="15" /> 加入分组</button>
+        </div>
       </div>
       <div v-if="visibleSessions.length" class="history-table-scroll" role="region" aria-label="会话历史列表" tabindex="0">
         <table class="history-table">
-          <thead><tr><th scope="col"><span class="sr-only">选择对比</span></th><th scope="col">会话</th><th scope="col">来源</th><th scope="col">导入时间</th><th scope="col" class="numeric-cell">STEP</th><th scope="col" class="numeric-cell">操作</th></tr></thead>
+          <thead><tr><th scope="col" class="history-choice"><input type="checkbox" aria-label="选择筛选结果" :checked="visibleSelected === visibleSessions.length" :indeterminate="visibleSelected > 0 && visibleSelected < visibleSessions.length" @change="selectSessions(visibleSessions.map(({ id }) => id), ($event.target as HTMLInputElement).checked)" /></th><th scope="col">会话</th><th scope="col">来源</th><th scope="col">导入时间</th><th scope="col" class="numeric-cell">STEP</th><th scope="col" class="numeric-cell">操作</th></tr></thead>
           <tbody>
             <tr v-for="session in visibleSessions" :key="session.id">
               <td class="history-choice">
-                <input type="checkbox" :aria-label="'选择对比 ' + session.title" :checked="comparisonIds.includes(session.id)" :disabled="comparisonIds.length >= comparisonLimit && !comparisonIds.includes(session.id)" @change="emit('toggleComparison', session.id)" />
+                <input type="checkbox" :aria-label="'选择 ' + session.title" :checked="selected.has(session.id)" @change="selectSessions([session.id], ($event.target as HTMLInputElement).checked)" />
               </td>
               <th scope="row">
                 <form v-if="renaming === session.id" class="history-rename" @submit.prevent="submitRename(session)" @keydown.esc.prevent="renaming = undefined">
@@ -100,6 +111,7 @@ function submitRename(session: StoredSession) {
               <td class="numeric-cell">{{ session.stepCount.toLocaleString('zh-CN') }}</td>
               <td>
                 <div class="history-actions">
+                  <button class="table-icon" type="button" title="加入分组" :aria-label="'将 ' + session.title + ' 加入分组'" @click="emit('addToGroup', [session.id])"><FolderPlus :size="14" /></button>
                   <button class="table-icon" type="button" title="重命名" :aria-label="'重命名 ' + session.title" @click="startRename(session)"><Pencil :size="14" /></button>
                   <button class="table-icon danger-action" type="button" title="移除会话" :aria-label="'移除 ' + session.title" @click="emit('remove', session)"><Trash2 :size="14" /></button>
                 </div>

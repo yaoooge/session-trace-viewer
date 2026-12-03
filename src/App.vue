@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   CalendarClock,
   ChartSpline,
+  ChartNoAxesColumnIncreasing,
   ChevronDown,
   ChevronRight,
   ChevronsDown,
@@ -13,6 +14,7 @@ import {
   FileText,
   Filter,
   Info,
+  History,
   LayoutGrid,
   List,
   PanelsTopLeft,
@@ -27,8 +29,9 @@ import StepGroup from '@/components/StepGroup.vue'
 import StepSelectionSummary from '@/components/StepSelectionSummary.vue'
 import TaskPhase from '@/components/TaskPhase.vue'
 import DetailPanel from '@/components/DetailPanel.vue'
-import SessionLibrary from '@/components/SessionLibrary.vue'
 import SessionHistory from '@/components/SessionHistory.vue'
+import SessionGroups from '@/components/SessionGroups.vue'
+import SessionGroupDialog from '@/components/SessionGroupDialog.vue'
 import SessionComparison from '@/components/SessionComparison.vue'
 import TokenBreakdown from '@/components/TokenBreakdown.vue'
 import DurationTimeline from '@/components/DurationTimeline.vue'
@@ -37,11 +40,11 @@ import { parseSession } from '@/parser/sessionParser'
 import { countTraceSteps, groupTraceSteps, isExecutionStepGroup, summarizeTraceStepGroups } from '@/model/stepGroups'
 import { buildTaskPhases, taskPhaseForStep } from '@/model/taskPhases'
 import { buildDurationTimeline } from '@/model/durationTimeline'
-import { comparisonLimit, summarizeSession, type ToolMetric } from '@/model/sessionComparison'
+import { summarizeSession, type ComparisonSession, type ToolMetric } from '@/model/sessionComparison'
 import { isFailedStep, toolKey } from '@/model/traceSteps'
-import { deleteStoredSession, listStoredSessions, saveStoredSession } from '@/storage/sessionStore'
+import { addStoredGroupSessions, createStoredGroup, deleteStoredGroup, deleteStoredSession, listStoredGroups, listStoredSessions, renameStoredSession, saveStoredSession, updateStoredGroup } from '@/storage/sessionStore'
 import type { TraceTaskPhase } from '@/model/taskPhases'
-import type { SessionTrace, StepType, StoredSession, TraceStep, TraceStepGroup } from '@/types'
+import type { SessionTrace, StepType, StoredSession, StoredSessionGroup, TraceStep, TraceStepGroup } from '@/types'
 
 const SessionProcess = defineAsyncComponent(() => import('@/components/SessionProcess.vue'))
 
@@ -62,11 +65,24 @@ const activeSessionId = ref<string>()
 const collapsedGroupIds = ref<Set<string>>(new Set())
 const expandedTaskPhaseIds = ref<Set<string>>(new Set())
 const selectedGroupIds = ref<Set<string>>(new Set())
-const comparisonIds = ref<string[]>([])
-const comparisonBaselineId = ref<string>()
+const section = ref<'history' | 'groups'>('history')
+const groups = ref<StoredSessionGroup[]>([])
+const groupsLoading = ref(true)
+const groupListError = ref('')
+const activeGroupId = ref<string>()
+const comparisonTab = ref<'metrics' | 'tools'>('metrics')
 const comparisonToolMetric = ref<ToolMetric>('calls')
-const comparisonOpen = ref(false)
-const fromComparison = ref(false)
+const activeGroup = computed(() => groups.value.find(({ id }) => id === activeGroupId.value))
+const importGroupId = ref<string>()
+const importGroup = computed(() => groups.value.find(({ id }) => id === importGroupId.value))
+const historySelection = ref<string[]>([])
+const groupBusy = ref(false)
+const groupDialog = ref<InstanceType<typeof SessionGroupDialog>>()
+const groupDialogMode = ref<'create' | 'edit' | 'choose' | 'delete'>()
+const groupDialogError = ref('')
+const groupSelection = ref<string[]>([])
+const groupImportError = ref('')
+const removedMember = ref<{ groupId: string; session: StoredSession; index: number; baseline?: string; fallback?: string }>()
 const timelineTool = ref<string | null>()
 const timelineHeading = ref<HTMLElement>()
 const timelineView = ref<'list' | 'duration'>('list')
@@ -90,12 +106,18 @@ const traceFormat = computed(() => {
   return 'JSON'
 })
 
+const sessionsById = computed(() => new Map(storedSessions.value.map((session) => [session.id, session])))
+const summaries = new WeakMap<StoredSession, ComparisonSession>()
 const comparisonSessions = computed(() => {
-  if (!comparisonOpen.value) return []
-  const byId = new Map(storedSessions.value.map((session) => [session.id, session]))
-  return comparisonIds.value.flatMap((id) => {
-    const session = byId.get(id)
-    return session ? [summarizeSession(session)] : []
+  return (activeGroup.value?.sessionIds ?? []).flatMap((id) => {
+    const session = sessionsById.value.get(id)
+    if (!session) return []
+    let summary = summaries.get(session)
+    if (!summary) {
+      summary = summarizeSession(session)
+      summaries.set(session, summary)
+    }
+    return [summary]
   })
 })
 
@@ -199,6 +221,7 @@ async function loadFile(file: File) {
 }
 
 async function loadContent(content: string, fileName: string, size: number, preferredId?: string, databasePath?: string) {
+  const groupId = importGroupId.value
   const parsed = parseSession(content, fileName)
   const id = preferredId ?? await contentId(content)
   const existingTitle = storedSessions.value.find((session) => session.id === id)?.title
@@ -213,9 +236,16 @@ async function loadContent(content: string, fileName: string, size: number, pref
     stepCount: countTraceSteps(parsed.steps),
     content,
     databasePath,
-  })
-  storedSessions.value = await listStoredSessions()
-  showTrace(parsed, id)
+  }, groupId)
+  if (groupId) {
+    const [sessions, updatedGroups] = await Promise.all([readSessions(), listStoredGroups()])
+    storedSessions.value = sessions
+    groups.value = updatedGroups
+    importOpen.value = false
+  } else {
+    storedSessions.value = await readSessions()
+    showTrace(parsed, id)
+  }
 }
 
 async function loadSessionId(sessionId: string, database?: SessionDatabaseSource) {
@@ -240,11 +270,11 @@ async function contentId(content: string) {
   return [...new Uint8Array(digest)].slice(0, 12).map((value) => value.toString(16).padStart(2, '0')).join('')
 }
 
-function openStored(session: StoredSession) {
+function openStored(session: StoredSession, fromGroup = false) {
   try {
     const parsed = parseSession(session.content, session.fileName)
     parsed.title = session.title
-    showTrace(parsed, session.id)
+    showTrace(parsed, session.id, fromGroup)
     return true
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
@@ -252,10 +282,10 @@ function openStored(session: StoredSession) {
   }
 }
 
-function showTrace(parsed: SessionTrace, id: string) {
+function showTrace(parsed: SessionTrace, id: string, fromGroup = false) {
   importOpen.value = false
-  comparisonOpen.value = false
-  fromComparison.value = false
+  section.value = fromGroup ? 'groups' : 'history'
+  if (!fromGroup) activeGroupId.value = undefined
   activeSessionId.value = id
   trace.value = parsed
   selectedStep.value = undefined
@@ -281,34 +311,124 @@ function showTrace(parsed: SessionTrace, id: string) {
   })
 }
 
-function removeComparisonSelection(id: string) {
-  comparisonIds.value = comparisonIds.value.filter((selected) => selected !== id)
-  if (comparisonBaselineId.value === id) comparisonBaselineId.value = comparisonIds.value[0]
+function updateGroupList(group: StoredSessionGroup) {
+  const index = groups.value.findIndex(({ id }) => id === group.id)
+  if (index < 0) groups.value.unshift(group)
+  else groups.value[index] = group
 }
 
-function toggleComparisonSelection(id: string) {
-  if (comparisonIds.value.includes(id)) {
-    removeComparisonSelection(id)
-  } else if (comparisonIds.value.length < comparisonLimit) {
-    comparisonIds.value = [...comparisonIds.value, id]
-    comparisonBaselineId.value ??= id
+function openGroupDialog(mode: 'create' | 'edit' | 'choose' | 'delete', ids: string[] = []) {
+  groupSelection.value = ids
+  groupDialogError.value = ''
+  groupDialogMode.value = mode
+}
+
+async function closeGroupDialog() {
+  await groupDialog.value?.close()
+  groupDialogMode.value = undefined
+}
+
+async function runGroupAction(action: () => Promise<void>, errorMessage = error) {
+  if (groupBusy.value) return
+  groupBusy.value = true
+  errorMessage.value = ''
+  try {
+    await action()
+  } catch (cause) {
+    errorMessage.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    groupBusy.value = false
   }
 }
 
-async function openComparison() {
-  if (comparisonIds.value.length < 2) return
-  selectedStep.value = undefined
-  comparisonOpen.value = true
-  error.value = ''
-  await nextTick()
-  const heading = document.getElementById('session-comparison-heading')
-  heading?.focus({ preventScroll: true })
-  heading?.scrollIntoView({ block: 'start' })
+function saveGroup(name: string, description: string) {
+  return runGroupAction(async () => {
+    const editing = groupDialogMode.value === 'edit' ? activeGroup.value : undefined
+    if (groups.value.some((group) => group.id !== editing?.id && group.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error('已存在同名分组，请更换名称。')
+    }
+    const group = editing
+      ? await updateStoredGroup(editing.id, (group) => ({ ...group, name, description }))
+      : await createStoredGroup(name, description, groupSelection.value)
+    updateGroupList(group)
+    clearHistorySelection()
+    await closeGroupDialog()
+    if (!editing) await openComparison(group.id)
+  }, groupDialogError)
+}
+
+function clearHistorySelection() {
+  const used = new Set(groupSelection.value)
+  historySelection.value = historySelection.value.filter((id) => !used.has(id))
+}
+
+function joinGroup(id: string) {
+  return runGroupAction(async () => {
+    const group = await addStoredGroupSessions(id, groupSelection.value)
+    updateGroupList(group)
+    clearHistorySelection()
+    await closeGroupDialog()
+    await openComparison(group.id)
+  }, groupDialogError)
+}
+
+function deleteGroup() {
+  const id = activeGroupId.value
+  if (!id) return
+  return runGroupAction(async () => {
+    await deleteStoredGroup(id)
+    groups.value = groups.value.filter((group) => group.id !== id)
+    await closeGroupDialog()
+    await showWorkspace('groups')
+  }, groupDialogError)
+}
+
+function addGroupMembers(ids: string[]) {
+  const id = importGroupId.value
+  if (!id) return
+  return runGroupAction(async () => {
+    updateGroupList(await addStoredGroupSessions(id, ids))
+    importOpen.value = false
+  }, groupImportError)
+}
+
+function setBaseline(id: string) {
+  const groupId = activeGroupId.value
+  if (!groupId) return
+  return runGroupAction(async () => {
+    updateGroupList(await updateStoredGroup(groupId, (group) => ({ ...group, baselineId: id })))
+  })
+}
+
+function removeMember(session: StoredSession) {
+  const group = activeGroup.value
+  if (!group) return
+  const index = group.sessionIds.indexOf(session.id)
+  if (index < 0) return
+  return runGroupAction(async () => {
+    const updated = await updateStoredGroup(group.id, (stored) => ({
+      ...stored, sessionIds: stored.sessionIds.filter((id) => id !== session.id),
+    }))
+    updateGroupList(updated)
+    removedMember.value = { groupId: group.id, session, index, baseline: group.baselineId, fallback: updated.baselineId }
+  })
+}
+
+function undoRemoveMember() {
+  const removed = removedMember.value
+  if (!removed || removed.groupId !== activeGroupId.value) return
+  return runGroupAction(async () => {
+    updateGroupList(await addStoredGroupSessions(removed.groupId, [removed.session.id], removed))
+    removedMember.value = undefined
+  })
+}
+
+async function openComparison(id = activeGroupId.value) {
+  if (id) await showWorkspace('groups', id)
 }
 
 async function openComparedTimeline(session: StoredSession, tool?: string | null, failedOnly = false) {
-  if (!openStored(session)) return
-  fromComparison.value = true
+  if (!openStored(session, true)) return
   timelineTool.value = tool
   onlyFailed.value = failedOnly
   if (tool !== undefined) {
@@ -326,9 +446,8 @@ async function renameStored(session: StoredSession, title: string) {
   if (!normalizedTitle || normalizedTitle === session.title) return
   error.value = ''
   try {
-    const renamedSession = { ...session, title: normalizedTitle }
-    await saveStoredSession(renamedSession)
-    storedSessions.value = await listStoredSessions()
+    await renameStoredSession(session.id, normalizedTitle)
+    storedSessions.value = await readSessions()
     if (activeSessionId.value === session.id && trace.value) trace.value.title = normalizedTitle
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
@@ -346,17 +465,13 @@ async function removeStored() {
   removing.value = true
   try {
     await deleteStoredSession(session.id)
-    storedSessions.value = await listStoredSessions()
-    removeComparisonSelection(session.id)
+    const [sessions, updatedGroups] = await Promise.all([readSessions(), listStoredGroups()])
+    storedSessions.value = sessions
+    groups.value = updatedGroups
+    historySelection.value = historySelection.value.filter((id) => id !== session.id)
+    if (removedMember.value?.session.id === session.id) removedMember.value = undefined
     removeDialog.value?.close()
-    if (activeSessionId.value === session.id) {
-      if (comparisonOpen.value) {
-        trace.value = undefined
-        activeSessionId.value = undefined
-      } else {
-        await backToHistory()
-      }
-    }
+    if (activeSessionId.value === session.id) await showWorkspace('history')
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
     removeDialog.value?.close()
@@ -371,22 +486,29 @@ function toggleType(type: StepType) {
     : [...selectedTypes.value, type]
 }
 
-async function backToHistory() {
-  comparisonOpen.value = false
-  fromComparison.value = false
+async function showWorkspace(destination: 'history' | 'groups', groupId?: string) {
+  section.value = destination
+  if (groupId !== activeGroupId.value) {
+    comparisonTab.value = 'metrics'
+    comparisonToolMetric.value = 'calls'
+  }
+  activeGroupId.value = groupId
   trace.value = undefined
   selectedStep.value = undefined
   selectedGroupIds.value = new Set()
   error.value = ''
   activeSessionId.value = undefined
   await nextTick()
-  document.getElementById('history-heading')?.focus({ preventScroll: true })
+  const heading = destination === 'history' ? 'history-heading' : groupId ? 'session-comparison-heading' : 'groups-heading'
+  document.getElementById(heading)?.focus({ preventScroll: true })
   window.scrollTo(0, 0)
 }
 
-function openImport() {
+function openImport(groupId?: string) {
   error.value = ''
   sessionIdError.value = ''
+  groupImportError.value = ''
+  importGroupId.value = groupId
   importOpen.value = true
 }
 
@@ -477,21 +599,30 @@ function toggleAllTaskPhases() {
   expandedTaskPhaseIds.value = next
 }
 
+async function readSessions() {
+  const sessions = await listStoredSessions()
+  const previous = sessionsById.value
+  return sessions.map((session) => {
+    const old = previous.get(session.id)
+    try {
+      const stepCount = old?.content === session.content
+        ? old.stepCount
+        : countTraceSteps(parseSession(session.content, session.fileName).steps)
+      return stepCount === session.stepCount ? session : { ...session, stepCount }
+    } catch {
+      return session
+    }
+  })
+}
+
 onMounted(async () => {
+  void listStoredGroups().then((records) => {
+    groups.value = records
+  }).catch((cause: unknown) => {
+    groupListError.value = cause instanceof Error ? cause.message : String(cause)
+  }).finally(() => { groupsLoading.value = false })
   try {
-    const sessions = await listStoredSessions()
-    const normalized = sessions.map((session) => {
-      try {
-        const stepCount = countTraceSteps(parseSession(session.content, session.fileName).steps)
-        return stepCount === session.stepCount ? session : { ...session, stepCount }
-      } catch {
-        return session
-      }
-    })
-    await Promise.all(normalized
-      .filter((session, index) => session.stepCount !== sessions[index].stepCount)
-      .map(saveStoredSession))
-    storedSessions.value = normalized
+    storedSessions.value = await readSessions()
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
   } finally {
@@ -509,54 +640,69 @@ onMounted(async () => {
       </div>
       <nav class="workspace-crumbs" aria-label="当前位置">
         <PanelsTopLeft :size="14" /><span>工作区</span><ChevronRight :size="13" />
-        <template v-if="comparisonOpen || trace">
-          <button type="button" @click="backToHistory">会话历史</button><ChevronRight :size="13" />
-          <strong aria-current="page">{{ comparisonOpen ? '会话对比' : sessionViews.find(({ id }) => id === sessionView)?.label }}</strong>
+        <template v-if="section === 'groups' && activeGroup">
+          <button type="button" @click="showWorkspace('groups')">分组对比</button><ChevronRight :size="13" />
+          <template v-if="trace">
+            <button type="button" @click="openComparison()">{{ activeGroup.name }}</button><ChevronRight :size="13" />
+            <strong aria-current="page">{{ sessionViews.find(({ id }) => id === sessionView)?.label }}</strong>
+          </template>
+          <strong v-else aria-current="page">{{ activeGroup.name }}</strong>
         </template>
-        <strong v-else aria-current="page">会话历史</strong>
+        <template v-else-if="trace">
+          <button type="button" @click="showWorkspace('history')">历史会话</button><ChevronRight :size="13" />
+          <strong aria-current="page">{{ sessionViews.find(({ id }) => id === sessionView)?.label }}</strong>
+        </template>
+        <strong v-else aria-current="page">{{ section === 'groups' ? '分组对比' : '历史会话' }}</strong>
       </nav>
       <div class="header-actions">
         <span class="local-badge"><i /> 本地</span>
       </div>
     </header>
 
-    <SessionLibrary
-      :sessions="storedSessions"
-      :active-id="comparisonOpen ? undefined : activeSessionId"
-      :comparison-ids="comparisonIds"
-      :comparison-open="comparisonOpen"
-      :session-id-loading="sessionIdLoading"
-      :session-id-error="sessionIdError"
-      @open="openStored"
-      @rename="renameStored"
-      @remove="requestRemoval"
-      @file="loadFile"
-      @session-id="loadSessionId"
-      @compare="openComparison"
-      @toggle-comparison="toggleComparisonSelection"
-    />
+    <aside class="session-library">
+      <nav class="workspace-nav" aria-label="会话和分组">
+        <button type="button" :aria-current="section === 'history' ? 'page' : undefined" @click="showWorkspace('history')"><History :size="17" /> 历史会话</button>
+        <button type="button" :aria-current="section === 'groups' ? 'page' : undefined" @click="showWorkspace('groups')"><ChartNoAxesColumnIncreasing :size="17" /> 分组对比</button>
+      </nav>
+    </aside>
 
     <main class="workspace">
     <SessionHistory
-      v-show="!comparisonOpen && !trace"
+      v-show="section === 'history' && !trace"
+      v-model:selected-ids="historySelection"
       :sessions="storedSessions"
-      :comparison-ids="comparisonIds"
       :loading="historyLoading"
       :error="importOpen ? '' : error"
-      @open="openStored"
+      @open="openStored($event)"
       @rename="renameStored"
       @remove="requestRemoval"
-      @toggle-comparison="toggleComparisonSelection"
-      @compare="openComparison"
-      @import="openImport"
+      @add-to-group="openGroupDialog('choose', $event)"
+      @import="openImport()"
+    />
+    <SessionGroups
+      v-show="section === 'groups' && !activeGroup && !trace"
+      :groups="groups"
+      :loading="groupsLoading || historyLoading"
+      :error="groupListError"
+      @open="openComparison($event.id)"
+      @create="openGroupDialog('create')"
     />
     <SessionComparison
-      v-if="comparisonOpen"
-      v-model:baseline-id="comparisonBaselineId"
+      v-if="section === 'groups' && activeGroup && !trace"
+      :key="activeGroup.id"
+      v-model:tab="comparisonTab"
       v-model:tool-metric="comparisonToolMetric"
+      :group="activeGroup"
       :sessions="comparisonSessions"
       :error="error"
-      @close="backToHistory"
+      :busy="groupBusy"
+      :removed-title="removedMember?.groupId === activeGroup.id ? removedMember.session.title : undefined"
+      @add="openImport(activeGroup.id)"
+      @edit="openGroupDialog('edit')"
+      @remove="removeMember"
+      @undo="undoRemoveMember"
+      @baseline="setBaseline"
+      @open-session="openStored($event, true)"
       @open-timeline="openComparedTimeline"
     />
 
@@ -568,9 +714,9 @@ onMounted(async () => {
           <p class="session-meta"><span>{{ traceFormat }}</span><span>{{ trace.fileName }}</span><span v-if="trace.metadata.model">{{ [trace.metadata.provider, trace.metadata.model].filter(Boolean).join('/') }}</span><span v-if="formattedSessionStart"><CalendarClock :size="13" /> {{ formattedSessionStart }}</span></p>
         </div>
         <div class="workspace-actions">
-            <button v-if="fromComparison && comparisonIds.length >= 2" class="button secondary" @click="openComparison"><ArrowLeft :size="15" /> 返回对比</button>
-            <button v-else class="button secondary" @click="backToHistory"><ArrowLeft :size="15" /> 返回历史</button>
-            <button class="button primary" type="button" @click="openImport"><FileUp :size="15" /> 导入会话</button>
+            <button v-if="section === 'groups' && activeGroup" class="button secondary" @click="openComparison()"><ArrowLeft :size="15" /> 返回分组</button>
+            <button v-else class="button secondary" @click="showWorkspace('history')"><ArrowLeft :size="15" /> 返回历史</button>
+            <button v-if="section === 'history'" class="button primary" type="button" @click="openImport()"><FileUp :size="15" /> 导入会话</button>
         </div>
       </section>
 
@@ -698,10 +844,26 @@ onMounted(async () => {
     </main>
 
     <DetailPanel :step="selectedStep" @close="selectedStep = undefined" />
-    <ImportDrawer v-model="importOpen" :file-busy="loading" :database-busy="sessionIdLoading" :file-error="error" :database-error="sessionIdError" :imported-paths="importedPaths" @file="loadFile" @session-id="loadSessionId" />
+    <ImportDrawer v-model="importOpen" :group="importGroup" :sessions="storedSessions" :file-busy="loading" :database-busy="sessionIdLoading" :history-busy="groupBusy" :file-error="error" :database-error="sessionIdError" :history-error="groupImportError" :imported-paths="importedPaths" @file="loadFile" @session-id="loadSessionId" @add-sessions="addGroupMembers" />
+    <SessionGroupDialog
+      v-if="groupDialogMode"
+      ref="groupDialog"
+      :mode="groupDialogMode"
+      :group="groupDialogMode === 'edit' || groupDialogMode === 'delete' ? activeGroup : undefined"
+      :groups="groups"
+      :session-ids="groupSelection"
+      :busy="groupBusy"
+      :error="groupDialogError"
+      @close="closeGroupDialog"
+      @create="openGroupDialog('create', groupSelection)"
+      @confirm-delete="openGroupDialog('delete')"
+      @save="saveGroup"
+      @join="joinGroup"
+      @remove="deleteGroup"
+    />
     <dialog ref="removeDialog" class="workspace-modal" aria-labelledby="remove-heading" @close="pendingRemoval = undefined" @cancel="removing && $event.preventDefault()">
       <header class="drawer-heading"><h2 id="remove-heading">移除会话</h2></header>
-      <p class="drawer-body">从本地历史中移除「{{ pendingRemoval?.title }}」。原始文件会保留。</p>
+      <p class="drawer-body">从本地历史和所有分组中移除「{{ pendingRemoval?.title }}」。原始文件会保留。</p>
       <footer class="drawer-footer"><button class="button secondary" type="button" :disabled="removing" autofocus @click="removeDialog?.close()">取消</button><button class="button danger" type="button" :disabled="removing" @click="removeStored">移除会话</button></footer>
     </dialog>
   </div>
