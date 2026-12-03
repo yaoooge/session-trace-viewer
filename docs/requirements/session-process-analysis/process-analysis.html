@@ -1,0 +1,667 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>过程分析 · Session Trace Viewer</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root {
+      color-scheme: light;
+      --bg:#f5f5f8; --surface:#fff; --ink:#12141f; --muted:#5f616f; --line:#e3e4ea;
+      --purple:#6246ea; --purple-ink:#452ec4; --purple-bg:#efedfd; --nav:#111827;
+      --blue:#2853b4; --blue-bg:#edf3ff; --green:#096649; --green-bg:#eaf6f0;
+      --red:#ad3147; --red-bg:#fceef1; --amber:#87540f; --amber-bg:#fff4e4;
+      font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+      color:var(--ink); font-size:14px;
+    }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); }
+    button,input,select { font:inherit; }
+    button { color:inherit; cursor:pointer; }
+    button:focus-visible, input:focus-visible, select:focus-visible, canvas:focus-visible { outline:2px solid var(--purple); outline-offset:3px; }
+    button:disabled { cursor:default; opacity:.5; }
+    [hidden] { display:none !important; }
+    svg { vertical-align:middle; flex:none; }
+    h1,h2,h3,p { margin:0; }
+    small { font-size:12px; }
+    .mono, .number, time, code { font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace; font-variant-numeric:tabular-nums; }
+    .dim { color:var(--muted); }
+    .topbar { position:sticky; z-index:5; top:0; height:66px; display:flex; align-items:center; border-bottom:1px solid var(--line); background:var(--surface); }
+    .brand { width:244px; flex:none; display:flex; gap:10px; align-items:center; padding:0 21px; height:100%; border-right:1px solid var(--line); font-weight:720; font-size:14px; white-space:nowrap; }
+    .brand-mark { width:33px; height:33px; display:grid; place-items:center; background:var(--purple); color:white; border-radius:8px; }
+    .crumbs { display:flex; align-items:center; gap:9px; min-width:0; margin-left:24px; color:var(--muted); font-size:12px; }
+    .crumbs b { color:#343748; font-weight:630; white-space:nowrap; }
+    .top-right { margin:0 24px 0 auto; padding-left:12px; }
+    .local { display:inline-flex; align-items:center; gap:6px; color:var(--green); background:var(--green-bg); border:1px solid #d5ebdf; border-radius:6px; padding:5px 9px; font-size:11px; font-weight:650; white-space:nowrap; }
+    .dot { width:6px; height:6px; border-radius:50%; background:currentColor; display:inline-block; flex:none; }
+    .layout { display:grid; grid-template-columns:244px minmax(0,1fr); min-height:calc(100vh - 66px); }
+    .sidebar { align-self:start; position:sticky; top:66px; height:calc(100vh - 66px); display:flex; flex-direction:column; background:var(--nav); color:#dce3ef; padding:23px 15px 15px; }
+    .sidebar-title { display:flex; align-items:center; gap:8px; font-size:14px; color:#f1f4fb; font-weight:650; padding:0 6px; }
+    .side-tabs { display:grid; grid-template-columns:1fr 1fr; gap:3px; padding:3px; background:#1a2334; border:1px solid #2b3548; border-radius:8px; margin:16px 0 23px; }
+    .side-tabs button { border:0; padding:7px 4px; display:flex; align-items:center; justify-content:center; gap:6px; background:transparent; border-radius:5px; color:#aebad0; font-size:12px; }
+    .side-tabs button[aria-pressed=true] { color:#f1f6ff; background:#303d54; }
+    .sidebar button:focus-visible { outline-color:#9dbbff; }
+    .side-label { font-size:11px; font-weight:600; color:#b0bcd0; padding:0 6px 9px; display:flex; justify-content:space-between; }
+    .session-item { width:100%; background:#26324a; color:#f1f5ff; border:1px solid #394765; border-left:3px solid #98b4fc; border-radius:7px; display:flex; align-items:flex-start; gap:8px; text-align:left; padding:11px 8px 10px; }
+    .session-item svg { color:#aec3f8; margin-top:2px; }
+    .session-item strong { display:block; font-weight:630; font-size:12px; line-height:1.45; }
+    .session-item small { display:block; font-size:10.5px; color:#bcc8df; margin-top:5px; }
+    .side-database { border:1px solid #344155; border-radius:7px; padding:10px; color:#e9eef9; font-size:11px; overflow-wrap:anywhere; margin-bottom:12px; }
+    .side-foot { margin-top:auto; padding:12px 6px 2px; border-top:1px solid #303b51; color:#b0bcd0; font-size:11px; display:flex; align-items:center; gap:7px; }
+    .main { width:100%; max-width:1292px; margin:0 auto; padding:24px 24px 30px; min-width:0; }
+    .session-head { display:flex; gap:12px; align-items:flex-start; }
+    .session-icon { margin-top:1px; display:grid; place-items:center; width:42px; height:42px; flex:none; border-radius:8px; color:var(--purple-ink); background:var(--purple-bg); border:1px solid #e5dfff; }
+    h1 { font-size:23px; font-weight:720; line-height:1.35; }
+    .title-line { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+    .meta { display:flex; align-items:center; flex-wrap:wrap; gap:5px 10px; padding-top:6px; color:var(--muted); font-size:11px; }
+    .meta span { display:inline-flex; gap:5px; align-items:center; }
+    .meta .separator { color:#a4a6b4; }
+    .meta .mono { font-size:11px; }
+    .pill { display:inline-flex; align-items:center; gap:5px; padding:3px 7px; border-radius:5px; font-size:11px; font-weight:630; white-space:nowrap; line-height:1.35; }
+    .pill.red,.tint-red { background:var(--red-bg); color:var(--red); }
+    .pill.green,.tint-green { background:var(--green-bg); color:var(--green); }
+    .pill.amber,.tint-amber { background:var(--amber-bg); color:var(--amber); }
+    .pill.purple,.tint-purple { background:var(--purple-bg); color:var(--purple-ink); }
+    .pill.blue,.tint-blue { background:var(--blue-bg); color:var(--blue); }
+    .pill.gray { background:#eeeff3; color:#52566a; }
+    .head-action { margin:3px 0 0 auto; }
+    .button { min-height:33px; display:inline-flex; align-items:center; justify-content:center; gap:7px; padding:0 10px; border:1px solid var(--line); border-radius:7px; background:var(--surface); font-size:12px; font-weight:620; white-space:nowrap; }
+    .button:hover { background:#f6f4ff; border-color:#cbc0ff; }
+    .button.primary { color:white; background:var(--purple); border-color:var(--purple); }
+    .button.primary:hover { background:#4c32d9; }
+    .link-button { padding:4px 0; color:var(--purple-ink); display:inline-flex; gap:5px; align-items:center; border:0; background:transparent; font-size:12px; font-weight:650; white-space:nowrap; }
+    .link-button:hover { color:#332397; text-decoration:underline; }
+    .page-tabs { display:flex; align-items:stretch; gap:23px; border-bottom:1px solid #dcdde6; margin:15px 0 17px; }
+    .page-tabs button { display:flex; align-items:center; gap:6px; padding:12px 1px 10px; border:0; border-bottom:2px solid transparent; background:none; color:#585c6f; font-size:13px; font-weight:610; white-space:nowrap; }
+    .page-tabs button:hover { color:var(--purple-ink); }
+    .page-tabs button[aria-current=page] { border-color:var(--purple); color:var(--purple-ink); font-weight:700; }
+    .metric-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:14px; }
+    .metric { min-width:0; display:block; text-align:left; background:var(--surface); border:1px solid var(--line); border-radius:9px; padding:12px 13px 11px; }
+    button.metric:hover { border-color:#bdb0fc; box-shadow:0 2px 6px #3d288615; }
+    .metric-label { display:flex; gap:7px; align-items:center; color:#42465a; font-size:12px; font-weight:650; }
+    .metric-icon { display:grid; place-items:center; width:25px; height:25px; border-radius:6px; }
+    .metric-arrow { margin-left:auto; color:#818598; }
+    .metric-value { display:block; font:700 23px/1.25 ui-monospace,SFMono-Regular,Consolas,monospace; margin:6px 0 4px; }
+    .metric-value small { color:var(--muted); font-weight:550; font-size:11px; }
+    .metric-meta { display:block; color:var(--muted); font-size:11px; line-height:1.45; }
+    .plus { color:var(--green); }.minus { color:var(--red); }
+    .panel { min-width:0; background:var(--surface); border:1px solid var(--line); border-radius:9px; }
+    .panels { display:grid; grid-template-columns:minmax(0,1.8fr) minmax(288px,1fr); gap:14px; margin-bottom:14px; }
+    .panel-head { display:flex; gap:10px; align-items:flex-start; justify-content:space-between; padding:15px 16px 11px; }
+    .panel-head h2 { font-size:15px; line-height:1.35; font-weight:720; }
+    .panel-head p { font-size:11.5px; line-height:1.55; color:var(--muted); margin-top:4px; }
+    .panel-head .link-button { padding-top:1px; }
+    .toggle { display:inline-flex; align-items:center; border-radius:6px; background:#f1f0f5; padding:2px; gap:2px; flex:none; }
+    .toggle button { border:1px solid transparent; border-radius:5px; background:transparent; color:var(--muted); padding:4px 7px; font-size:11px; font-weight:650; white-space:nowrap; }
+    .toggle button[aria-pressed=true] { background:#fff; border-color:#e5e1f1; color:var(--purple-ink); }
+    .chart-body { padding:2px 13px 0; position:relative; }
+    canvas { width:100%; height:208px; display:block; cursor:crosshair; border-radius:4px; }
+    .chart-tip { pointer-events:none; position:absolute; z-index:1; min-width:106px; padding:8px 10px; border:1px solid #dcd4fc; border-radius:6px; background:#fff; box-shadow:0 3px 12px #1f164526; font-size:11px; color:#414056; }
+    .chart-tip b { display:block; margin-top:3px; color:var(--purple-ink); }
+    .chart-foot { border-top:1px solid #eeeef3; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 16px 10px; margin-top:2px; font-size:11px; color:var(--muted); min-height:40px; }
+    .legend { display:flex; align-items:center; gap:7px; flex-wrap:wrap; }
+    .legend-line { width:13px; height:2px; border-radius:2px; background:var(--purple); }
+    .legend-mark { color:#c4791b; margin-left:8px; }
+    .legend-missing { color:#737a8e; margin-left:8px; }
+    .case-list { margin:0; padding:0 15px; list-style:none; }
+    .case-list li + li { border-top:1px solid #ebedf2; }
+    .case-button { border:0; background:none; width:100%; text-align:left; padding:10px 0; display:grid; grid-template-columns:26px minmax(0,1fr) auto; gap:8px; align-items:start; }
+    .case-button:hover .case-title { color:var(--purple-ink); }
+    .case-icon { width:25px; height:25px; border-radius:6px; display:grid; place-items:center; margin-top:1px; }
+    .case-title { display:block; font-weight:675; font-size:12px; line-height:1.4; }
+    .case-note { display:block; font-size:11px; color:var(--muted); line-height:1.4; margin-top:3px; }
+    .case-button .pill { margin-top:1px; font-size:10px; }
+    .verdict { margin:1px 15px 11px; padding:7px 8px; display:flex; align-items:center; gap:6px; background:#f5f4fb; color:#505267; border-radius:5px; font-size:11px; line-height:1.4; }
+    .evidence .panel-head { padding-bottom:8px; }
+    .table-toolbar { display:flex; align-items:flex-end; justify-content:space-between; gap:10px; padding:0 15px; border-bottom:1px solid var(--line); }
+    .table-tabs { display:flex; gap:13px; }
+    .table-tabs button { display:flex; align-items:center; gap:5px; padding:7px 0 8px; border:0; border-bottom:2px solid transparent; background:none; color:var(--muted); font-size:12px; font-weight:640; white-space:nowrap; }
+    .table-tabs button[aria-pressed=true] { color:var(--purple-ink); border-color:var(--purple); }
+    .tab-count { padding:1px 5px; background:#edeef3; color:#565a6b; border-radius:4px; font-size:10px; }
+    .table-tabs button[aria-pressed=true] .tab-count { background:var(--purple-bg); color:var(--purple-ink); }
+    .searchbox { position:relative; display:flex; align-items:center; margin-bottom:5px; color:#677087; flex:none; }
+    .searchbox svg { position:absolute; left:8px; pointer-events:none; }
+    .searchbox input { font-size:11.5px; min-height:28px; width:172px; padding:4px 7px 4px 26px; border:1px solid var(--line); border-radius:6px; color:var(--ink); background:#fff; }
+    .table-wrap { overflow:auto; max-height:380px; }
+    table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:12px; }
+    th,td { padding:9px 13px; border-bottom:1px solid #ebedf1; text-align:left; vertical-align:middle; }
+    th:first-child,td:first-child { padding-left:16px; }
+    th { position:sticky; z-index:1; top:0; background:#f1f3f8; color:#4f556a; font-size:11px; font-weight:650; }
+    td.right,th.right { text-align:right; }
+    td .path-button,td .row-sub { display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .path-button { border:0; padding:0; background:none; font-size:12px; font-weight:660; color:#22253a; text-align:left; }
+    .path-button:hover { color:var(--purple-ink); text-decoration:underline; }
+    .row-sub { margin-top:4px; font-size:10.5px; color:var(--muted); }
+    .evidence-foot { padding:9px 16px; color:var(--muted); display:flex; flex-wrap:wrap; gap:4px 14px; font-size:11px; }
+    .icon-button { display:grid; place-items:center; width:29px; height:29px; border-radius:6px; border:1px solid var(--line); color:var(--purple-ink); background:#fff; margin-left:auto; }
+    .icon-button:hover { background:var(--purple-bg); }
+    .section-panel { margin-bottom:14px; }
+    .section-body { padding:0 16px 15px; }
+    .source-line { overflow-wrap:anywhere; }
+    .timeline-head { align-items:center; }
+    .timeline-head .searchbox { margin:0; }
+    .timeline-row.target { background:#f3efff; box-shadow:inset 3px 0 0 var(--purple); }
+    .timeline-row td { overflow-wrap:anywhere; }
+    .empty { padding:24px 16px; text-align:center; color:var(--muted); }
+    dialog { padding:0; border:0; color:var(--ink); }
+    dialog::backdrop { background:#15192960; }
+    .drawer { width:min(472px,100vw); height:100dvh; max-width:none; max-height:none; margin:0 0 0 auto; background:#fff; box-shadow:-10px 0 38px #1718291f; }
+    .drawer-shell { height:100%; display:grid; grid-template-rows:auto minmax(0,1fr) auto; }
+    .drawer-head { display:flex; align-items:flex-start; gap:12px; padding:20px; border-bottom:1px solid var(--line); }
+    .drawer-head h2 { font-size:18px; overflow-wrap:anywhere; line-height:1.4; }
+    .drawer-head .dim { font-size:11px; margin-top:5px; overflow-wrap:anywhere; }
+    .drawer-body { overflow:auto; padding:17px 20px 22px; }
+    .drawer-body h3 { font-size:13px; margin:17px 0 8px; }
+    .drawer-body h3:first-child { margin-top:0; }
+    .drawer-body p { color:#53556a; font-size:12px; line-height:1.65; margin-bottom:9px; overflow-wrap:anywhere; }
+    .drawer-body pre { color:#26304a; background:#f3f4f9; padding:11px; border:1px solid #e4e6f0; font-size:11px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; border-radius:6px; }
+    .drawer-foot { padding:11px 20px; border-top:1px solid var(--line); display:flex; justify-content:flex-end; gap:8px; }
+    .chain-line { display:grid; grid-template-columns:1fr auto; align-items:start; gap:6px; border-top:1px solid #eaecf1; padding:10px 0; }
+    .chain-line h3 { margin:0 0 4px; }
+    .chain-line p { margin:3px 0 0; }
+    .event-meta { color:#52576c; font-size:10.5px; }
+    .detail-values { display:grid; grid-template-columns:1fr auto; margin:8px 0; font-size:12px; }
+    .detail-values dt,.detail-values dd { padding:8px 0; margin:0; border-bottom:1px solid #eaecf1; }
+    .detail-values dd { text-align:right; }
+    .filter-field { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:11px; color:#42455b; font-size:12px; }
+    .filter-field select { color:var(--ink); background:#fff; border:1px solid var(--line); border-radius:6px; padding:5px; }
+    @media(max-width:1180px) {
+      .brand { width:205px; }.layout { grid-template-columns:205px minmax(0,1fr); }
+      .main { padding:20px 18px 26px; }.metric-grid,.panels { gap:10px; }.metric { padding:10px; }
+      .panels { grid-template-columns:minmax(0,1.45fr) minmax(265px,1fr); }
+      .case-list { padding:0 12px; }.verdict { margin-left:12px; margin-right:12px; }
+    }
+    @media(max-width:880px) {
+      .brand { width:181px; padding-left:13px; }.layout { grid-template-columns:181px minmax(0,1fr); }
+      .sidebar { padding-left:10px; padding-right:10px; }.main { padding:17px 14px; }
+      .metric-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }.panels { grid-template-columns:1fr; }
+    }
+    @media(max-width:650px) {
+      .topbar { height:51px; }.brand { width:auto; border-right:0; padding-right:8px; }.brand-mark { width:27px; height:27px; }
+      .crumbs { display:none; }.top-right { margin-right:13px; }.layout { display:block; }.sidebar { display:none; }.main { padding:14px 12px; }
+      .session-head { gap:8px; }.session-icon { width:31px; height:31px; }.session-icon svg { width:16px; height:16px; }.meta { gap:4px 7px; }
+      h1 { font-size:18px; }.title-line { gap:4px 6px; }.head-action { padding:0 6px; white-space:normal; gap:3px; }.page-tabs { gap:15px; }
+      .metric-value { font-size:21px; }.panel-head { padding-left:11px; padding-right:11px; }
+      .table-toolbar { flex-wrap:wrap; padding:0 10px; gap:3px; }.table-tabs { gap:10px; }.evidence table { min-width:560px; }
+    }
+    @media(prefers-reduced-motion:no-preference) {
+      .drawer[open] { animation:slide-in .16s ease-out; }
+      @keyframes slide-in { from { transform:translateX(12px); opacity:.75; } }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" data-icon="activity"></span> Session Trace Viewer</div>
+    <nav class="crumbs" aria-label="当前位置"><span data-icon="panel"></span><span>工作区</span><span data-icon="chevron"></span><span>会话历史</span><span data-icon="chevron"></span><b id="crumb">过程分析</b></nav>
+    <div class="top-right"><span class="local"><i class="dot"></i>本地样本</span></div>
+  </header>
+  <div class="layout">
+    <aside class="sidebar" aria-label="会话库">
+      <div class="sidebar-title"><span data-icon="layers"></span>会话库</div>
+      <div class="side-tabs" aria-label="来源视图">
+        <button type="button" data-side="history" aria-pressed="true"><span data-icon="clock"></span>历史</button>
+        <button type="button" data-side="database" aria-pressed="false"><span data-icon="database"></span>数据库</button>
+      </div>
+      <div id="db-info" hidden><div class="side-label">自定义 SQLite</div><div class="side-database mono">example.db</div></div>
+      <div class="side-label"><span id="side-caption">已导入</span><span class="mono">1</span></div>
+      <button class="session-item" type="button" data-view="analysis"><span data-icon="file"></span><span><strong>首页一多适配与多模态测试</strong><small>10 月 20 日 · OpenCode SQLite</small></span></button>
+      <div class="side-foot"><span data-icon="lock"></span>会话内容存于本地</div>
+    </aside>
+    <main class="main">
+      <section class="session-head" aria-label="当前会话">
+        <span class="session-icon" data-icon="file" data-size="21"></span>
+        <div>
+          <div class="title-line"><h1>首页一多适配与多模态测试</h1><span class="pill red"><i class="dot"></i>用户中止</span></div>
+          <p class="meta"><span><span data-icon="database"></span>OpenCode SQLite</span><span class="separator">·</span><span class="mono">kimi-code-plan-cn / k3</span><span class="separator">·</span><span><span data-icon="clock"></span>2026-10-20 11:22–12:15</span></p>
+        </div>
+        <button class="button head-action" type="button" data-open="glossary"><span data-icon="info"></span>数据口径</button>
+      </section>
+      <nav class="page-tabs" aria-label="会话视图">
+        <button type="button" data-view="overview"><span data-icon="grid"></span>会话概览</button>
+        <button type="button" data-view="analysis" aria-current="page"><span data-icon="chart"></span>过程分析</button>
+        <button type="button" data-view="timeline"><span data-icon="list"></span>执行时间线</button>
+      </nav>
+      <section id="view-analysis" aria-label="过程分析">
+        <div class="metric-grid">
+          <button class="metric" type="button" data-evidence="repeat">
+            <span class="metric-label"><span class="metric-icon tint-blue" data-icon="repeat"></span>重复动作<span class="metric-arrow" data-icon="arrow-up-right"></span></span>
+            <strong class="metric-value">1.1<small> %</small></strong>
+            <span class="metric-meta">1 / 90 次 · 唯一重复为重试</span>
+          </button>
+          <button class="metric" type="button" data-peak>
+            <span class="metric-label"><span class="metric-icon tint-purple" data-icon="activity"></span>观测上下文峰值<span class="metric-arrow" data-icon="arrow-up-right"></span></span>
+            <strong class="metric-value" id="metric-peak">117,639</strong>
+            <span class="metric-meta" id="metric-peak-meta">STEP 100 · 100 / 101 个 STEP 有数据</span>
+          </button>
+          <button class="metric" type="button" data-evidence="diff">
+            <span class="metric-label"><span class="metric-icon tint-green" data-icon="diff"></span>会话改动<span class="metric-arrow" data-icon="arrow-up-right"></span></span>
+            <strong class="metric-value"><span class="plus">+339</span> <span class="minus">−65</span></strong>
+            <span class="metric-meta">26 个文件 · 原生会话摘要</span>
+          </button>
+          <button class="metric" type="button" data-open="events">
+            <span class="metric-label"><span class="metric-icon tint-red" data-icon="alert"></span>诊断事件<span class="metric-arrow" data-icon="arrow-up-right"></span></span>
+            <strong class="metric-value">9<small> 条</small></strong>
+            <span class="metric-meta">6 条关联链 · 安装未确认成功</span>
+          </button>
+        </div>
+        <div class="panels">
+          <section class="panel" aria-labelledby="context-title">
+            <div class="panel-head">
+              <div><h2 id="context-title">上下文曲线</h2><p>单次模型请求输入 · 窗口上限未提供</p></div>
+              <div class="toggle" aria-label="Token 口径">
+                <button type="button" data-mode="combined" aria-pressed="true">含缓存</button>
+                <button type="button" data-mode="input" aria-pressed="false">原始 input</button>
+              </div>
+            </div>
+            <div class="chart-body">
+              <canvas id="context-chart" tabindex="0" role="img" aria-label="逐 STEP 输入 Token，峰值 STEP 100 为 117639，STEP 101 未记录。用左右方向键选择，按回车查看详情"></canvas>
+              <div id="chart-tip" class="chart-tip" hidden></div>
+            </div>
+            <div class="chart-foot">
+              <span class="legend"><i class="legend-line"></i><span id="legend-label">观测输入 Token</span><i class="dot legend-mark"></i>安装超时<i class="dot legend-missing"></i>末步未记录</span>
+              <button class="link-button" type="button" data-peak>定位峰值<span data-icon="arrow-right"></span></button>
+            </div>
+          </section>
+          <section class="panel" aria-labelledby="recovery-title">
+            <div class="panel-head">
+              <div><h2 id="recovery-title">异常与恢复</h2><p>按对本次验收的影响排列</p></div>
+              <button class="link-button" type="button" data-open="events">查看全部 9 条<span data-icon="chevron"></span></button>
+            </div>
+            <ul class="case-list" id="featured-cases"></ul>
+            <div class="verdict"><span data-icon="flag"></span>构建通过 · 多模态验收未观测到完成</div>
+          </section>
+        </div>
+        <section class="panel evidence" id="evidence" aria-labelledby="evidence-title">
+          <div class="panel-head"><div><h2 id="evidence-title">动作与改动证据</h2><p id="evidence-summary"></p></div></div>
+          <div class="table-toolbar">
+            <div class="table-tabs" aria-label="证据分类">
+              <button type="button" data-table="repeat" aria-pressed="true">重复动作<span class="tab-count mono">1</span></button>
+              <button type="button" data-table="diff" aria-pressed="false">改动文件<span class="tab-count mono">26</span></button>
+              <button type="button" data-table="edits" aria-pressed="false">编辑热区<span class="tab-count mono">9</span></button>
+            </div>
+            <label class="searchbox"><span data-icon="search"></span><input id="evidence-search" type="search" aria-label="筛选当前证据" placeholder="筛选命令或路径"></label>
+          </div>
+          <div id="evidence-table" class="table-wrap"></div>
+          <div id="evidence-foot" class="evidence-foot"></div>
+        </section>
+      </section>
+      <section id="view-overview" aria-label="会话概览" hidden>
+        <div class="metric-grid" aria-label="会话总览">
+          <div class="metric"><span class="metric-label">墙钟耗时</span><strong class="metric-value">53m 21s</strong><span class="metric-meta">首个用户请求至最终中止</span></div>
+          <div class="metric"><span class="metric-label">执行步骤</span><strong class="metric-value">101</strong><span class="metric-meta">414 个 PART</span></div>
+          <div class="metric"><span class="metric-label">工具调用</span><strong class="metric-value">120</strong><span class="metric-meta">其中 Bash 73 次</span></div>
+          <div class="metric"><span class="metric-label">诊断事件</span><strong class="metric-value">9</strong><span class="metric-meta">6 条关联链</span></div>
+        </div>
+        <section class="panel section-panel"><div class="panel-head"><div><h2>验收状态</h2><p>基于已记录的脚本阶段结果</p></div><button type="button" class="button" data-open="chain:validation"><span data-icon="list"></span>查看证据</button></div>
+          <div class="section-body"><dl class="detail-values"><dt>L1 构建</dt><dd class="plus">通过</dd><dt>L2 静态检查</dt><dd class="minus">deviceTypes 检查失败</dd><dt>L3 多模态验证</dt><dd class="minus">未观测到通过</dd><dt>应用安装</dt><dd class="minus">超时后中止</dd></dl></div>
+        </section>
+        <section class="panel section-panel"><div class="panel-head"><div><h2>数据来源</h2><p>OpenCode SQLite · 北京时间</p></div></div><div class="section-body source-line mono">example.db<br><br>ses_example</div></section>
+      </section>
+      <section id="view-timeline" aria-label="执行时间线" hidden>
+        <section class="panel section-panel">
+          <div class="panel-head timeline-head"><div><h2>执行时间线</h2><p id="timeline-caption">原型保留与分析相关的证据步骤</p></div><label class="searchbox"><span data-icon="search"></span><input id="timeline-search" type="search" aria-label="筛选步骤" placeholder="STEP 或调用名称"></label></div>
+          <div id="timeline-table" class="table-wrap" style="max-height:650px"></div>
+        </section>
+      </section>
+    </main>
+  </div>
+  <dialog class="drawer" id="drawer" aria-labelledby="drawer-title">
+    <div class="drawer-shell">
+      <header class="drawer-head"><div><h2 id="drawer-title" tabindex="-1"></h2><p class="dim" id="drawer-sub"></p></div>
+        <button class="icon-button" type="button" id="close-drawer" aria-label="关闭详情" title="关闭详情"><span data-icon="close"></span></button></header>
+      <div class="drawer-body" id="drawer-body"></div>
+      <footer class="drawer-foot" id="drawer-foot"></footer>
+    </div>
+  </dialog>
+  <script id="fixture" type="application/json">{"context":[{"part":6,"id":"prt_example1","step":1,"time":"11:22:43","input":11538,"cacheRead":0,"cacheWrite":0,"output":92,"reasoning":55},{"part":11,"id":"prt_example2","step":2,"time":"11:22:59","input":2906,"cacheRead":11520,"cacheWrite":0,"output":268,"reasoning":71},{"part":16,"id":"prt_example3","step":3,"time":"11:23:12","input":1435,"cacheRead":14336,"cacheWrite":0,"output":217,"reasoning":51},{"part":20,"id":"prt_example4","step":4,"time":"11:23:22","input":721,"cacheRead":15616,"cacheWrite":0,"output":180,"reasoning":1},{"part":24,"id":"prt_example5","step":5,"time":"11:23:30","input":597,"cacheRead":16128,"cacheWrite":0,"output":157,"reasoning":1},{"part":29,"id":"prt_example6","step":6,"time":"11:23:44","input":2847,"cacheRead":16640,"cacheWrite":0,"output":159,"reasoning":161},{"part":36,"id":"prt_example7","step":7,"time":"11:23:58","input":6712,"cacheRead":19456,"cacheWrite":0,"output":263,"reasoning":147},{"part":42,"id":"prt_example8","step":8,"time":"11:24:14","input":2751,"cacheRead":26112,"cacheWrite":0,"output":281,"reasoning":133},{"part":47,"id":"prt_example9","step":9,"time":"11:24:36","input":2670,"cacheRead":28672,"cacheWrite":0,"output":73,"reasoning":342},{"part":50,"id":"prt_example10","step":10,"time":"11:24:45","input":2326,"cacheRead":31232,"cacheWrite":0,"output":124,"reasoning":1},{"part":53,"id":"prt_example11","step":11,"time":"11:24:52","input":214,"cacheRead":33536,"cacheWrite":0,"output":106,"reasoning":1},{"part":58,"id":"prt_example12","step":12,"time":"11:25:10","input":1049,"cacheRead":33536,"cacheWrite":0,"output":162,"reasoning":380},{"part":62,"id":"prt_example13","step":13,"time":"11:25:28","input":3610,"cacheRead":34560,"cacheWrite":0,"output":373,"reasoning":97},{"part":65,"id":"prt_example14","step":14,"time":"11:25:44","input":580,"cacheRead":38144,"cacheWrite":0,"output":372,"reasoning":1},{"part":70,"id":"prt_example15","step":15,"time":"11:26:47","input":624,"cacheRead":38656,"cacheWrite":0,"output":601,"reasoning":328},{"part":76,"id":"prt_example16","step":16,"time":"11:27:05","input":1178,"cacheRead":39168,"cacheWrite":0,"output":227,"reasoning":184},{"part":81,"id":"prt_example17","step":17,"time":"11:27:15","input":908,"cacheRead":40192,"cacheWrite":0,"output":206,"reasoning":34},{"part":85,"id":"prt_example18","step":18,"time":"11:27:26","input":757,"cacheRead":40960,"cacheWrite":0,"output":147,"reasoning":82},{"part":88,"id":"prt_example19","step":19,"time":"11:27:33","input":536,"cacheRead":41472,"cacheWrite":0,"output":95,"reasoning":1},{"part":92,"id":"prt_example20","step":20,"time":"11:27:48","input":279,"cacheRead":41984,"cacheWrite":0,"output":126,"reasoning":193},{"part":98,"id":"prt_example21","step":21,"time":"11:28:00","input":1412,"cacheRead":42240,"cacheWrite":0,"output":167,"reasoning":139},{"part":101,"id":"prt_example22","step":22,"time":"11:28:15","input":850,"cacheRead":43520,"cacheWrite":0,"output":363,"reasoning":1},{"part":104,"id":"prt_example23","step":23,"time":"11:28:46","input":477,"cacheRead":44288,"cacheWrite":0,"output":987,"reasoning":1},{"part":107,"id":"prt_example24","step":24,"time":"11:28:53","input":1240,"cacheRead":44544,"cacheWrite":0,"output":123,"reasoning":1},{"part":113,"id":"prt_example25","step":25,"time":"11:29:15","input":436,"cacheRead":45568,"cacheWrite":0,"output":255,"reasoning":309},{"part":118,"id":"prt_example26","step":26,"time":"11:29:38","input":3954,"cacheRead":45824,"cacheWrite":0,"output":230,"reasoning":316},{"part":121,"id":"prt_example27","step":27,"time":"11:29:50","input":12778,"cacheRead":49664,"cacheWrite":0,"output":94,"reasoning":1},{"part":125,"id":"prt_example28","step":28,"time":"11:30:01","input":728,"cacheRead":62208,"cacheWrite":0,"output":125,"reasoning":75},{"part":128,"id":"prt_example29","step":29,"time":"11:30:13","input":550,"cacheRead":62720,"cacheWrite":0,"output":193,"reasoning":1},{"part":133,"id":"prt_example30","step":30,"time":"11:32:12","input":3023,"cacheRead":63232,"cacheWrite":0,"output":127,"reasoning":3304},{"part":136,"id":"prt_example31","step":31,"time":"11:33:31","input":3869,"cacheRead":66048,"cacheWrite":0,"output":2704,"reasoning":1},{"part":139,"id":"prt_example32","step":32,"time":"11:33:40","input":2765,"cacheRead":69888,"cacheWrite":0,"output":120,"reasoning":1},{"part":143,"id":"prt_example33","step":33,"time":"11:33:54","input":685,"cacheRead":72448,"cacheWrite":0,"output":110,"reasoning":183},{"part":147,"id":"prt_example34","step":34,"time":"11:35:07","input":494,"cacheRead":72960,"cacheWrite":0,"output":2830,"reasoning":17},{"part":150,"id":"prt_example35","step":35,"time":"11:35:17","input":3116,"cacheRead":73216,"cacheWrite":0,"output":121,"reasoning":1},{"part":155,"id":"prt_example36","step":36,"time":"11:35:37","input":261,"cacheRead":76288,"cacheWrite":0,"output":117,"reasoning":385},{"part":158,"id":"prt_example37","step":37,"time":"11:35:46","input":649,"cacheRead":76544,"cacheWrite":0,"output":139,"reasoning":1},{"part":161,"id":"prt_example38","step":38,"time":"11:35:58","input":373,"cacheRead":77056,"cacheWrite":0,"output":218,"reasoning":1},{"part":166,"id":"prt_example39","step":39,"time":"11:37:19","input":453,"cacheRead":77312,"cacheWrite":0,"output":669,"reasoning":143},{"part":171,"id":"prt_example40","step":40,"time":"11:37:30","input":1073,"cacheRead":77568,"cacheWrite":0,"output":232,"reasoning":47},{"part":174,"id":"prt_example41","step":41,"time":"11:37:41","input":659,"cacheRead":78592,"cacheWrite":0,"output":111,"reasoning":1},{"part":179,"id":"prt_example42","step":42,"time":"11:37:55","input":355,"cacheRead":79104,"cacheWrite":0,"output":201,"reasoning":83},{"part":183,"id":"prt_example43","step":43,"time":"11:38:03","input":428,"cacheRead":79360,"cacheWrite":0,"output":105,"reasoning":1},{"part":186,"id":"prt_example44","step":44,"time":"11:38:12","input":626,"cacheRead":79616,"cacheWrite":0,"output":84,"reasoning":1},{"part":189,"id":"prt_example45","step":45,"time":"11:38:20","input":400,"cacheRead":80128,"cacheWrite":0,"output":103,"reasoning":1},{"part":192,"id":"prt_example46","step":46,"time":"11:38:32","input":419,"cacheRead":80384,"cacheWrite":0,"output":227,"reasoning":1},{"part":197,"id":"prt_example47","step":47,"time":"11:38:47","input":421,"cacheRead":80640,"cacheWrite":0,"output":372,"reasoning":47},{"part":202,"id":"prt_example48","step":48,"time":"11:38:56","input":614,"cacheRead":80896,"cacheWrite":0,"output":92,"reasoning":27},{"part":205,"id":"prt_example49","step":49,"time":"11:39:06","input":339,"cacheRead":81408,"cacheWrite":0,"output":192,"reasoning":1},{"part":210,"id":"prt_example50","step":50,"time":"11:39:20","input":372,"cacheRead":81664,"cacheWrite":0,"output":133,"reasoning":94},{"part":215,"id":"prt_example51","step":51,"time":"11:39:40","input":449,"cacheRead":81920,"cacheWrite":0,"output":170,"reasoning":241},{"part":220,"id":"prt_example52","step":52,"time":"11:40:00","input":935,"cacheRead":82176,"cacheWrite":0,"output":308,"reasoning":284},{"part":224,"id":"prt_example53","step":53,"time":"11:40:15","input":789,"cacheRead":82944,"cacheWrite":0,"output":261,"reasoning":1},{"part":228,"id":"prt_example54","step":54,"time":"11:40:26","input":313,"cacheRead":83712,"cacheWrite":0,"output":219,"reasoning":1},{"part":232,"id":"prt_example55","step":55,"time":"11:40:39","input":307,"cacheRead":83968,"cacheWrite":0,"output":197,"reasoning":1},{"part":236,"id":"prt_example56","step":56,"time":"11:40:51","input":279,"cacheRead":84224,"cacheWrite":0,"output":176,"reasoning":1},{"part":240,"id":"prt_example57","step":57,"time":"11:41:05","input":230,"cacheRead":84480,"cacheWrite":0,"output":212,"reasoning":1},{"part":244,"id":"prt_example58","step":58,"time":"11:41:31","input":539,"cacheRead":84480,"cacheWrite":0,"output":233,"reasoning":577},{"part":248,"id":"prt_example59","step":59,"time":"11:41:46","input":867,"cacheRead":84992,"cacheWrite":0,"output":391,"reasoning":1},{"part":252,"id":"prt_example60","step":60,"time":"11:41:57","input":521,"cacheRead":85760,"cacheWrite":0,"output":256,"reasoning":1},{"part":256,"id":"prt_example61","step":61,"time":"11:42:07","input":296,"cacheRead":86272,"cacheWrite":0,"output":149,"reasoning":1},{"part":260,"id":"prt_example62","step":62,"time":"11:42:18","input":220,"cacheRead":86528,"cacheWrite":0,"output":166,"reasoning":1},{"part":264,"id":"prt_example63","step":63,"time":"11:42:29","input":417,"cacheRead":86528,"cacheWrite":0,"output":270,"reasoning":1},{"part":268,"id":"prt_example64","step":64,"time":"11:42:39","input":598,"cacheRead":86784,"cacheWrite":0,"output":132,"reasoning":26},{"part":272,"id":"prt_example65","step":65,"time":"11:43:21","input":1125,"cacheRead":87296,"cacheWrite":0,"output":892,"reasoning":377},{"part":276,"id":"prt_example66","step":66,"time":"11:43:35","input":1400,"cacheRead":88320,"cacheWrite":0,"output":317,"reasoning":1},{"part":280,"id":"prt_example67","step":67,"time":"11:43:46","input":468,"cacheRead":89600,"cacheWrite":0,"output":196,"reasoning":1},{"part":284,"id":"prt_example68","step":68,"time":"11:44:06","input":505,"cacheRead":89856,"cacheWrite":0,"output":450,"reasoning":98},{"part":288,"id":"prt_example69","step":69,"time":"11:44:19","input":1142,"cacheRead":90112,"cacheWrite":0,"output":338,"reasoning":1},{"part":292,"id":"prt_example70","step":70,"time":"11:44:43","input":553,"cacheRead":91136,"cacheWrite":0,"output":388,"reasoning":40},{"part":295,"id":"prt_example71","step":71,"time":"11:45:01","input":817,"cacheRead":91648,"cacheWrite":0,"output":402,"reasoning":1},{"part":299,"id":"prt_example72","step":72,"time":"11:45:29","input":1028,"cacheRead":92416,"cacheWrite":0,"output":403,"reasoning":124},{"part":302,"id":"prt_example73","step":73,"time":"11:45:38","input":775,"cacheRead":93440,"cacheWrite":0,"output":101,"reasoning":1},{"part":305,"id":"prt_example74","step":74,"time":"11:46:02","input":143,"cacheRead":94208,"cacheWrite":0,"output":385,"reasoning":1},{"part":308,"id":"prt_example75","step":75,"time":"11:46:21","input":733,"cacheRead":94208,"cacheWrite":0,"output":403,"reasoning":1},{"part":311,"id":"prt_example76","step":76,"time":"11:46:44","input":841,"cacheRead":94720,"cacheWrite":0,"output":434,"reasoning":1},{"part":316,"id":"prt_example77","step":77,"time":"11:47:01","input":1286,"cacheRead":95488,"cacheWrite":0,"output":167,"reasoning":120},{"part":319,"id":"prt_example78","step":78,"time":"11:47:12","input":395,"cacheRead":96768,"cacheWrite":0,"output":162,"reasoning":1},{"part":324,"id":"prt_example79","step":79,"time":"11:47:27","input":476,"cacheRead":97024,"cacheWrite":0,"output":209,"reasoning":73},{"part":328,"id":"prt_example80","step":80,"time":"11:47:38","input":532,"cacheRead":97280,"cacheWrite":0,"output":197,"reasoning":1},{"part":332,"id":"prt_example81","step":81,"time":"11:47:58","input":248,"cacheRead":97792,"cacheWrite":0,"output":403,"reasoning":1},{"part":338,"id":"prt_example82","step":82,"time":"11:48:15","input":700,"cacheRead":97792,"cacheWrite":0,"output":319,"reasoning":42},{"part":341,"id":"prt_example83","step":83,"time":"11:48:34","input":2066,"cacheRead":98304,"cacheWrite":0,"output":420,"reasoning":1},{"part":346,"id":"prt_example84","step":84,"time":"11:48:48","input":572,"cacheRead":100352,"cacheWrite":0,"output":228,"reasoning":61},{"part":351,"id":"prt_example85","step":85,"time":"11:49:21","input":7161,"cacheRead":100864,"cacheWrite":0,"output":113,"reasoning":695},{"part":356,"id":"prt_example86","step":86,"time":"11:49:31","input":1127,"cacheRead":107776,"cacheWrite":0,"output":106,"reasoning":22},{"part":360,"id":"prt_example87","step":87,"time":"11:49:46","input":321,"cacheRead":108800,"cacheWrite":0,"output":124,"reasoning":37},{"part":364,"id":"prt_example88","step":88,"time":"11:49:57","input":232,"cacheRead":109109,"cacheWrite":0,"output":103,"reasoning":76},{"part":367,"id":"prt_example89","step":89,"time":"11:50:07","input":258,"cacheRead":109312,"cacheWrite":0,"output":120,"reasoning":1},{"part":370,"id":"prt_example90","step":90,"time":"11:50:31","input":197,"cacheRead":109568,"cacheWrite":0,"output":106,"reasoning":1},{"part":374,"id":"prt_example91","step":91,"time":"11:56:02","input":420,"cacheRead":109568,"cacheWrite":0,"output":442,"reasoning":331},{"part":379,"id":"prt_example92","step":92,"time":"11:56:26","input":1139,"cacheRead":109824,"cacheWrite":0,"output":452,"reasoning":144},{"part":382,"id":"prt_example93","step":93,"time":"11:56:36","input":1036,"cacheRead":110848,"cacheWrite":0,"output":170,"reasoning":1},{"part":386,"id":"prt_example94","step":94,"time":"11:57:16","input":860,"cacheRead":111872,"cacheWrite":0,"output":162,"reasoning":786},{"part":389,"id":"prt_example95","step":95,"time":"11:57:28","input":1069,"cacheRead":112640,"cacheWrite":0,"output":99,"reasoning":1},{"part":394,"id":"prt_example96","step":96,"time":"12:03:23","input":657,"cacheRead":113664,"cacheWrite":0,"output":199,"reasoning":260},{"part":398,"id":"prt_example97","step":97,"time":"12:13:42","input":710,"cacheRead":114176,"cacheWrite":0,"output":405,"reasoning":65},{"part":403,"id":"prt_example98","step":98,"time":"12:13:49","input":742,"cacheRead":114688,"cacheWrite":0,"output":116,"reasoning":33},{"part":407,"id":"prt_example99","step":99,"time":"12:14:14","input":1898,"cacheRead":115200,"cacheWrite":0,"output":404,"reasoning":60},{"part":410,"id":"prt_example100","step":100,"time":"12:14:32","input":647,"cacheRead":116992,"cacheWrite":0,"output":403,"reasoning":1}],"files":[{"path":"commons/lib_foundation/src/main/ets/utils/BreakpointSystem.ets","add":237,"del":0,"status":"added"},{"path":"products/entry/src/main/ets/components/HomePageContent.ets","add":37,"del":3,"status":"modified"},{"path":"products/entry/src/main/ets/pages/MainEntry.ets","add":17,"del":2,"status":"modified"},{"path":"components/module_product_waterflow/src/main/ets/components/ProductWaterFlow.ets","add":10,"del":1,"status":"modified"},{"path":"products/entry/src/main/ets/pages/Index.ets","add":9,"del":1,"status":"modified"},{"path":"commons/lib_foundation/Index.ets","add":8,"del":0,"status":"modified"},{"path":"commons/lib_foundation/src/main/module.json5","add":1,"del":3,"status":"modified"},{"path":"commons/lib_network/src/main/module.json5","add":1,"del":3,"status":"modified"},{"path":"commons/lib_widget/src/main/module.json5","add":1,"del":3,"status":"modified"},{"path":"components/module_address_manage/src/main/module.json5","add":1,"del":3,"status":"modified"},{"path":"components/module_coupons/src/main/module.json5","add":1,"del":3,"status":"modified"},{"path":"components/module_login/src/main/module.json5","add":1,"del":3,"status":"modified"},{"path":"components/module_privacy_agreement/src/main/module.json5","add":1,"del":3,"status":"modified"},{"path":"components/module_product_category/src/main/module.json5","add":1,"del":3,"status":"modified"},{"path":"components/module_product_detail/src/main/module.json5","add":1,"del":3,"status":"modified"},{"path":"components/module_product_review/src/main/module.json5","add":1,"del":3,"status":"modified"},{"path":"components/module_product_search/src/main/module.json5","add":1,"del":3,"status":"modified"},{"path":"components/module_product_share/src/main/module.json5","add":1,"del":3,"status":"modified"},{"path":"components/module_product_waterflow/src/main/module.json5","add":1,"del":3,"status":"modified"},{"path":"components/module_shopping_cart/src/main/module.json5","add":1,"del":3,"status":"modified"},{"path":"components/module_ui_base/src/main/module.json5","add":1,"del":3,"status":"modified"},{"path":"features/order/src/main/module.json5","add":1,"del":3,"status":"modified"},{"path":"features/setting/src/main/module.json5","add":1,"del":3,"status":"modified"},{"path":"features/shopping/src/main/module.json5","add":1,"del":3,"status":"modified"},{"path":"products/entry/src/main/module.json5","add":1,"del":3,"status":"modified"},{"path":"components/module_product_waterflow/oh-package.json5","add":2,"del":1,"status":"modified"}],"edits":[{"path":"components/module_product_waterflow/src/main/ets/components/ProductWaterFlow.ets","calls":[219,223,227,231,323,327]},{"path":"products/entry/src/main/ets/components/HomePageContent.ets","calls":[243,247,251,255,259]},{"path":".onemulti/evidence/tmp/issues.json","calls":[135,146]},{"path":"products/entry/src/main/ets/pages/MainEntry.ets","calls":[271,275]},{"path":".onemulti/evidence/tmp/bootstrap.json","calls":[103]},{"path":".onemulti/output/route-map.json","calls":[100]},{"path":"commons/lib_foundation/Index.ets","calls":[191]},{"path":"components/module_product_waterflow/oh-package.json5","calls":[235]},{"path":"products/entry/src/main/ets/pages/Index.ets","calls":[196]}],"records":[{"part":10,"id":"prt_example101","call":"tool_GW1BMxNe6RJSg7UUVtOHxX1G","step":2,"tool":"bash","status":"completed","title":"查看工程根目录与已有任务账本","time":"11:22:59","ms":6,"exit":1,"evidence":"已记录目录列表。stderr 被命令重定向，未保留具体失败原因。"},{"part":100,"id":"prt_example102","call":"tool_koh7scS3MxGeLKgyPjFfSlsQ","step":22,"tool":"write","status":"completed","title":"route-map.json","time":"11:28:15","ms":61,"evidence":"已成功写入 .onemulti/output/route-map.json"},{"part":103,"id":"prt_example103","call":"tool_aq6TqvVlZw4n8hzGeQKQWMhY","step":23,"tool":"write","status":"completed","title":"bootstrap.json","time":"11:28:46","ms":68,"evidence":"已成功写入 .onemulti/evidence/tmp/bootstrap.json"},{"part":135,"id":"prt_example104","call":"tool_D441yUU5u8piIjjxX6ARGgav","step":31,"tool":"write","status":"completed","title":"issues.json","time":"11:33:31","ms":100,"evidence":"已成功写入 .onemulti/evidence/tmp/issues.json"},{"part":138,"id":"prt_example105","call":"tool_wgXu2t5an8tv043cjWDcDIDA","step":32,"tool":"bash","status":"completed","title":"写入 B01 批次 SPEC Issue 清单","time":"11:33:40","ms":6,"exit":1,"evidence":"脚本返回 ok: false。错误指向 verificationPlan 的 routeId 缺失、跨批次或未到达问题影响页面。"},{"part":146,"id":"prt_example106","call":"tool_1WSp6tK9vA7b2Z0uw6VHhlht","step":34,"tool":"write","status":"completed","title":"issues.json","time":"11:35:07","ms":67,"evidence":"已成功写入 .onemulti/evidence/tmp/issues.json"},{"part":149,"id":"prt_example107","call":"tool_dy8S9EcE8CoOtKlCp7POkan2","step":35,"tool":"bash","status":"completed","title":"重新写入 B01 批次 SPEC Issue 清单","time":"11:35:17","ms":7,"exit":1,"evidence":"脚本返回 ok: false。B01-PKG-001 和 B01-UI-001 引用了账本中不存在的页面。"},{"part":157,"id":"prt_example108","call":"tool_H049hEvOY3sCIijU26AdT1O3","step":37,"tool":"bash","status":"completed","title":"将入口页 Index.ets 登记进页面账本","time":"11:35:46","ms":4,"exit":0,"evidence":"ok: true\npages: 5\nissues: 0"},{"part":160,"id":"prt_example109","call":"tool_kiUBqCa88JxFgXTYKx2uQ76w","step":38,"tool":"bash","status":"completed","title":"修正打包 Issue 页面引用并写入 SPEC","time":"11:35:58","ms":3,"exit":1,"evidence":"ok: true\nissues: 6\nrm: .onemulti/evidence/tmp/issues.json: No such file or directory"},{"part":173,"id":"prt_example110","call":"tool_UBwSErCV2MqLlOAgmQ65Z5yS","step":41,"tool":"bash","status":"completed","title":"确认 SPEC 并转入执行状态","time":"11:37:41","ms":5,"exit":0,"evidence":"ok: true\ntaskStatus: executing\nissues: 6"},{"part":178,"id":"prt_example111","call":"tool_Rb1qPwwH0Fb5BfSxO9sB0vPn","step":42,"tool":"bash","status":"completed","title":"复制断点系统资产并查看导出入口","time":"11:37:55","ms":3,"exit":1,"evidence":"head: commons/lib_foundation/src/main/Index.ets: No such file or directory"},{"part":182,"id":"prt_example112","call":"tool_xX9SiQXpyhne36xklLJwmpsO","step":43,"tool":"bash","status":"completed","title":"定位 lib_foundation 导出文件","time":"11:38:03","ms":2,"exit":0,"evidence":"commons/lib_foundation/Index.ets:1:export { cache } from './src/main/ets/utils/Caches';"},{"part":191,"id":"prt_example113","call":"tool_aeqW6qlkzAS7sZwMZhgeB4Gl","step":46,"tool":"edit","status":"completed","title":"Index.ets","time":"11:38:32","ms":51,"evidence":"已成功写入 commons/lib_foundation/Index.ets"},{"part":196,"id":"prt_example114","call":"tool_ak2HD9LW3YZc0Wq4Mz0V40HQ","step":47,"tool":"edit","status":"completed","title":"Index.ets","time":"11:38:47","ms":37,"evidence":"已成功写入 products/entry/src/main/ets/pages/Index.ets"},{"part":219,"id":"prt_example115","call":"tool_4ERk6xmKbvgxG7Phx2fOnCdv","step":52,"tool":"edit","status":"completed","title":"ProductWaterFlow.ets","time":"11:40:00","ms":31,"evidence":"已成功写入 components/module_product_waterflow/src/main/ets/components/ProductWaterFlow.ets"},{"part":223,"id":"prt_example116","call":"tool_lKC45fk4g6MjLGjNPqgrNyCi","step":53,"tool":"edit","status":"completed","title":"ProductWaterFlow.ets","time":"11:40:15","ms":33,"evidence":"已成功写入 components/module_product_waterflow/src/main/ets/components/ProductWaterFlow.ets"},{"part":227,"id":"prt_example117","call":"tool_TkAG29ROUBvUg3zg3xlm80cB","step":54,"tool":"edit","status":"completed","title":"ProductWaterFlow.ets","time":"11:40:26","ms":26,"evidence":"已成功写入 components/module_product_waterflow/src/main/ets/components/ProductWaterFlow.ets"},{"part":231,"id":"prt_example118","call":"tool_FMPkbQJwMRpcki4EFSj3K8EF","step":55,"tool":"edit","status":"completed","title":"ProductWaterFlow.ets","time":"11:40:39","ms":30,"evidence":"已成功写入 components/module_product_waterflow/src/main/ets/components/ProductWaterFlow.ets"},{"part":235,"id":"prt_example119","call":"tool_veOLOuWTWAAY49DRztEEiJyw","step":56,"tool":"edit","status":"completed","title":"oh-package.json5","time":"11:40:51","ms":33,"evidence":"已成功写入 components/module_product_waterflow/oh-package.json5"},{"part":243,"id":"prt_example120","call":"tool_LL1yLxHBhriKbDCNV9DvSZ8c","step":58,"tool":"edit","status":"completed","title":"HomePageContent.ets","time":"11:41:31","ms":53,"evidence":"已成功写入 products/entry/src/main/ets/components/HomePageContent.ets"},{"part":247,"id":"prt_example121","call":"tool_0Qn0NoWLYoshbHRilX5zJzXQ","step":59,"tool":"edit","status":"completed","title":"HomePageContent.ets","time":"11:41:46","ms":32,"evidence":"已成功写入 products/entry/src/main/ets/components/HomePageContent.ets"},{"part":251,"id":"prt_example122","call":"tool_p6UsEuyyw1fPgYrCcCnkNM3J","step":60,"tool":"edit","status":"completed","title":"HomePageContent.ets","time":"11:41:57","ms":38,"evidence":"已成功写入 products/entry/src/main/ets/components/HomePageContent.ets"},{"part":255,"id":"prt_example123","call":"tool_VA0CnJljyJOlvyiPh6HnCcB8","step":61,"tool":"edit","status":"completed","title":"HomePageContent.ets","time":"11:42:07","ms":27,"evidence":"已成功写入 products/entry/src/main/ets/components/HomePageContent.ets"},{"part":259,"id":"prt_example124","call":"tool_Yp586iI6CSzo6Reh22BqExz9","step":62,"tool":"edit","status":"completed","title":"HomePageContent.ets","time":"11:42:18","ms":35,"evidence":"已成功写入 products/entry/src/main/ets/components/HomePageContent.ets"},{"part":271,"id":"prt_example125","call":"tool_KuuHRBjU5lqRDrWwbSc8ciBk","step":65,"tool":"edit","status":"completed","title":"MainEntry.ets","time":"11:43:21","ms":53,"evidence":"已成功写入 products/entry/src/main/ets/pages/MainEntry.ets"},{"part":275,"id":"prt_example126","call":"tool_PSgBdq5KAJmKQZ16fpICdmXH","step":66,"tool":"edit","status":"completed","title":"MainEntry.ets","time":"11:43:35","ms":29,"evidence":"已成功写入 products/entry/src/main/ets/pages/MainEntry.ets"},{"part":323,"id":"prt_example127","call":"tool_sQeHHN7tv3OS57Pc7JmGIidM","step":79,"tool":"edit","status":"completed","title":"ProductWaterFlow.ets","time":"11:47:27","ms":66,"evidence":"已成功写入 components/module_product_waterflow/src/main/ets/components/ProductWaterFlow.ets"},{"part":327,"id":"prt_example128","call":"tool_fV7L9BIZHo8LLTpmDVhFPd74","step":80,"tool":"edit","status":"completed","title":"ProductWaterFlow.ets","time":"11:47:38","ms":54,"evidence":"已成功写入 components/module_product_waterflow/src/main/ets/components/ProductWaterFlow.ets"},{"part":340,"id":"prt_example129","call":"tool_JrpGHDmiYTYmXV2Mlbto7T3o","step":83,"tool":"bash","status":"completed","title":"执行 L1 构建与 UI 静态检查","time":"11:48:34","ms":3,"exit":0,"evidence":"L1: 0\nstatic-check.py: 0\nL3: null"},{"part":366,"id":"prt_example130","call":"tool_S6zGd8QrJIysUzi3esUSEkck","step":89,"tool":"bash","status":"completed","title":"启动并绑定 Pura X Max 模拟器","time":"11:50:07","ms":2,"exit":0,"evidence":"ok: false\naction: select-device\ninstanceName: Pura X Max\nerror: 用户选择的模拟器未安装或与目标形态不匹配"},{"part":369,"id":"prt_example131","call":"tool_lFcw3DRaKy6bG0hLMbwSzUsX","step":90,"tool":"bash","status":"completed","title":"自动匹配目标形态设备","time":"11:50:31","ms":7,"exit":0,"evidence":"ok: true\nmode: FULL\ndevice.name: Huawei_TripleFold\ndeviceType: triplefold\nstarted: true"},{"part":373,"id":"prt_example132","call":"tool_tTOF0g9McAEZ6lQhXPhJBcSM","step":91,"tool":"bash","status":"completed","title":"第 1 轮 L1 构建与 L2 静态检查","time":"11:56:02","ms":9,"exit":0,"evidence":"ok: false\nL1: 0\nstatic-check.py: 0\ncheck-device-types.py: 1\nL3: 124\nelapsedSeconds.L3: 300.006"},{"part":377,"id":"prt_example133","call":"tool_8p88NT6CxZc7ztdBsvy85lHj","step":92,"tool":"bash","status":"completed","title":"查看 deviceTypes 静态检查失败详情","time":"11:56:21","ms":6,"exit":0,"evidence":"ok: false\ntargetForms: [\"tablet\"]\nlib_foundation_test.deviceTypes: [\"phone\"]"},{"part":397,"id":"prt_example134","call":"tool_Ra7ax1XX3cwmBRZO8JOpKqIJ","step":97,"tool":"bash","status":"completed","title":"安装并启动应用到三折叠模拟器","time":"12:03:41","ms":600162,"exit":null,"evidence":"shell tool terminated command after exceeding timeout 600000 ms."},{"part":406,"id":"prt_example135","call":"tool_sNcsIhPGRjS55s74a6z5lkni","step":99,"tool":"bash","status":"completed","title":"检查设备连接、构建产物与包名","time":"12:14:14","ms":3,"exit":0,"evidence":"entry-default-signed.hap\nentry-default-unsigned.hap"},{"part":409,"id":"prt_example136","call":"tool_ok7oXEX4dbNACHiDuSjF1sGW","step":100,"tool":"bash","status":"completed","title":"核对包名覆盖与安装状态","time":"12:14:32","ms":2,"exit":0,"evidence":"error: failed to get information and the parameters may be wrong."},{"part":413,"id":"prt_example137","call":"tool_ZWJwyex6kzgGDBch1KbB5cud","step":101,"tool":"bash","status":"completed","title":"手动安装签名 HAP 到模拟器","time":"12:14:47","ms":67866,"exit":null,"evidence":"User aborted the command\n同一请求的消息另记录 MessageAbortedError。"}],"repeat":"python3 .onemulti/scripts/task-ledger.py put-issues .onemulti/decisions.json --batch-id B01 --input .onemulti/evidence/tmp/issues.json && rm .onemulti/evidence/tmp/issues.json"}</script>
+  <script>
+    /* The prototype deliberately includes only the sample's analysis rows and selected evidence. */
+    const data = JSON.parse(document.getElementById('fixture').textContent);
+    const chartPoints = data.context;
+    const icons = {
+      activity:'<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+      panel:'<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M9 9v12"/>',
+      chevron:'<path d="m9 18 6-6-6-6"/>',
+      layers:'<path d="m12 2 10 5-10 5L2 7l10-5Z"/><path d="m2 12 10 5 10-5M2 17l10 5 10-5"/>',
+      clock:'<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+      database:'<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/>',
+      file:'<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v6h6m-10 4-2 3 2 3m4-6 2 3-2 3"/>',
+      lock:'<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+      info:'<circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/>',
+      grid:'<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
+      chart:'<path d="M3 3v18h18M7 14l4-4 4 3 5-6"/>',
+      list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+      repeat:'<path d="m17 2 4 4-4 4M3 11V8a2 2 0 0 1 2-2h16m-14 8-4 4 4 4m14-9v3a2 2 0 0 1-2 2H3"/>',
+      diff:'<path d="M12 3v10M7 8h10M7 19h10"/>',
+      alert:'<path d="m21.7 18.5-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-2.5Z"/><path d="M12 9v4m0 4h.01"/>',
+      'arrow-up-right':'<path d="M7 17 17 7M7 7h10v10"/>',
+      'arrow-right':'<path d="M5 12h14m-7-7 7 7-7 7"/>',
+      flag:'<path d="M4 22V4m0 1c4-5 9 4 16-1v10c-7 5-12-4-16 1"/>',
+      search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+      close:'<path d="m18 6-12 12M6 6l12 12"/>',
+      check:'<path d="m20 6-11 11-5-5"/>',
+      terminal:'<path d="m4 17 6-6-6-6m8 14h8"/>'
+    };
+    const $ = id => document.getElementById(id);
+    const icon = (name, size = 14) => '<svg xmlns="http://www.w3.org/2000/svg" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+icons[name]+'</svg>';
+    document.querySelectorAll('[data-icon]').forEach(el => { el.innerHTML = icon(el.dataset.icon, el.dataset.size); });
+    const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+    const fmt = value => new Intl.NumberFormat('zh-CN').format(value);
+    const step = value => 'STEP ' + String(value).padStart(3, '0');
+    const file = path => path.split('/').at(-1);
+    const pill = (text, color) => '<span class="pill '+color+'">'+esc(text)+'</span>';
+    const rowButton = (key, label) => '<button type="button" class="icon-button" data-open="'+esc(key)+'" title="'+esc(label)+'" aria-label="'+esc(label)+'">'+icon('arrow-up-right')+'</button>';
+    const jump = (key, label = '定位 STEP') => '<button class="button primary" value="'+esc(key)+'" data-jump="'+esc(key)+'" type="button">'+icon('list')+esc(label)+'</button>';
+    const classifications = {
+      pending:['未观测到恢复','red'], recovered:['已恢复','green'], uncertain:['待确认','gray']
+    };
+    const chains = [
+      { key:'install', title:'安装与启动', short:'10 分钟超时，手动安装被中止', status:'pending', related:[397,406,409,413], events:[397,413], conclusion:'自动安装和手动安装均无成功证据。设备连通、存在构建产物和读取签名配置是后续诊断。' },
+      { key:'validation', title:'设备类型与多模态检查', short:'L1 通过，L2 失败，L3 返回 124', status:'pending', related:[373,377], events:[373], conclusion:'Shell 退出码为 0。验证脚本分别报告构建通过、设备类型检查失败、L3 返回 124。' },
+      { key:'select', title:'目标设备选择', short:'切换到 Huawei_TripleFold 后成功', status:'recovered', related:[366,369], events:[366], conclusion:'选择 Pura X Max 时脚本报告失败。后续匹配到目标形态 Huawei_TripleFold，脚本返回 ok: true。' },
+      { key:'ledger', title:'写入 B01 SPEC 账本', short:'两次校验失败，写入成功后清理报错', status:'recovered', related:[138,146,149,157,160,173], events:[138,149,160], conclusion:'STEP 38 写入 6 个 Issue，外层 cleanup 返回非零。STEP 41 账本进入 executing 状态。' },
+      { key:'export', title:'定位导出入口', short:'修正目录后找到 Index.ets', status:'recovered', related:[178,182], events:[178], conclusion:'先前读取的 src/main/Index.ets 不存在。下一次搜索确认实际入口位于模块根目录。' },
+      { key:'probe', title:'探查已有账本', short:'组合命令返回 1，错误输出被重定向', status:'uncertain', related:[10], events:[10], conclusion:'退出码非零。组合命令探查已有文件，输出未记录具体失败原因。' }
+    ];
+    const caseByKey = new Map(chains.map(chain => [chain.key, chain]));
+    const rowByPart = new Map(data.records.map(entry => [entry.part, entry]));
+    const eventTags = { 10:['退出 1 · 待确认','gray'], 138:['校验失败 · 退出 1','red'], 149:['重试失败 · 退出 1','red'], 160:['写入成功 · 清理失败','amber'], 178:['路径不存在 · 退出 1','amber'], 366:['阶段失败 · 退出 0','red'], 373:['阶段失败 · 退出 0','red'], 397:['超时 · 600,162 ms','red'], 413:['用户中止','red'] };
+    const defaultHighlights = ['install','validation','select','ledger'];
+    $('featured-cases').innerHTML = defaultHighlights.map(key => {
+      const chain = caseByKey.get(key);
+      const [status, color] = classifications[chain.status];
+      return '<li><button class="case-button" type="button" data-open="chain:'+key+'"><span class="case-icon tint-'+color+'">'+icon(chain.status === 'recovered' ? 'check' : 'alert')+'</span><span><strong class="case-title">'+esc(chain.title)+'</strong><span class="case-note">'+esc(chain.short)+'</span></span>'+pill(status,color)+'</button></li>';
+    }).join('');
+
+    let activeView = 'analysis';
+    let tableMode = 'repeat';
+    let chartMode = 'combined';
+    let selectedPoint = null;
+    let target = null;
+    let eventsFilter = 'all';
+    let drawerTrigger;
+    const drawerStack = [];
+    const drawer = $('drawer');
+    const views = {overview:'会话概览',analysis:'过程分析',timeline:'执行时间线'};
+    const chartValue = point => chartMode === 'combined' ? point.input + point.cacheRead + point.cacheWrite : point.input;
+    const peak = () => chartPoints.reduce((a,b) => chartValue(a) > chartValue(b) ? a : b);
+    const absRecord = key => {
+      if (!key.startsWith('ctx:')) return rowByPart.get(Number(key.slice(5)));
+      const number = Number(key.slice(4));
+      const context = chartPoints.find(point => point.step === number);
+      return { ...context, step:number, tool:context ? 'step-finish' : 'message.error', title:context ? '模型请求用量' : '模型请求已中止', key, part:context?.part ?? 413.5, time:context?.time ?? '12:15:55' };
+    };
+    const positionLabel = row => row.part === 413.5 ? '消息错误' : 'PART '+row.part;
+    const retention = new Map();
+    function showView(view, position) {
+      if (view !== activeView) retention.set(activeView, window.scrollY);
+      activeView = view;
+      for (const key of Object.keys(views)) $('view-'+key).hidden = key !== view;
+      document.querySelectorAll('.page-tabs button').forEach(button => {
+        if (button.dataset.view === view) button.setAttribute('aria-current','page');
+        else button.removeAttribute('aria-current');
+      });
+      $('crumb').textContent = views[view];
+      if (view === 'timeline') renderTimeline();
+      if (view === 'analysis') requestAnimationFrame(drawChart);
+      requestAnimationFrame(() => {
+        if (position) {
+          const destination = document.querySelector('[data-trace-key="'+CSS.escape(position)+'"]');
+          destination?.scrollIntoView({block:'center'});
+          destination?.focus({preventScroll:true});
+        } else window.scrollTo(0, retention.get(view) ?? 0);
+      });
+    }
+    function selectTable(mode, scroll = false) {
+      if (mode !== tableMode) $('evidence-search').value = '';
+      tableMode = mode;
+      document.querySelectorAll('[data-table]').forEach(button => button.setAttribute('aria-pressed', button.dataset.table === mode));
+      renderEvidence();
+      if (scroll) $('evidence').scrollIntoView({block:'nearest'});
+    }
+    function makeTable(headers, rows, emptyMessage) {
+      const header = headers.map(([name,width,align]) => '<th scope="col" class="'+(align ?? '')+'" style="width:'+width+'">'+name+'</th>').join('');
+      return '<table><thead><tr>'+header+'</tr></thead><tbody>'+(rows.join('')||'<tr><td class="empty" colspan="'+headers.length+'">'+emptyMessage+'</td></tr>')+'</tbody></table>';
+    }
+    function renderEvidence() {
+      const query = $('evidence-search').value.trim().toLowerCase();
+      const matching = value => value.toLowerCase().includes(query);
+      let headers, rows, description, foot;
+      if (tableMode === 'repeat') {
+        description = '读文件 0 / 17 · 命令 1 / 73';
+        foot = '工作目录 + 原始命令文本 · 读文件按路径 + 范围';
+        headers = [['动作','48%'],['分型','20%'],['出现','9%','right'],['关联步骤','17%'],['<span class="dim">查看</span>','6%','right']];
+        rows = matching(data.repeat) ? ['<tr><td><button class="path-button mono" type="button" data-open="repeat" title="'+esc(data.repeat)+'">task-ledger.py put-issues</button><span class="row-sub mono">B01 · $PROJECT · .onemulti/evidence/tmp/issues.json</span></td><td>'+pill('失败后重试','amber')+'</td><td class="right mono">2</td><td class="mono">032 → 035</td><td>'+rowButton('repeat','查看重复动作证据')+'</td></tr>'] : [];
+      } else if (tableMode === 'diff') {
+        description = '26 个文件 · +339 / −65';
+        foot = '逐文件来源 · 用户消息 diff 快照，与会话摘要核对一致';
+        headers = [['文件','53%'],['类型','17%'],['新增','12%','right'],['删除','12%','right'],['查看','6%','right']];
+        rows = data.files.filter(item => matching(item.path)).map(item => '<tr><td><button class="path-button mono" type="button" title="'+esc(item.path)+'" data-open="file:'+esc(item.path)+'">'+esc(file(item.path))+'</button><span class="row-sub mono">'+esc(item.path)+'</span></td><td>'+pill(item.status === 'added' ? '新增' : '修改', item.status === 'added' ? 'green' : 'gray')+'</td><td class="right mono plus">+'+item.add+'</td><td class="right mono minus">−'+item.del+'</td><td>'+rowButton('file:'+item.path,'查看 '+file(item.path))+'</td></tr>');
+      } else {
+        description = '20 次显式编辑 · 9 个文件';
+        foot = '按成功的 edit / write 找到目标文件，保留每次调用证据';
+        headers = [['文件','55%'],['编辑次数','15%','right'],['最近 STEP','24%'],['查看','6%','right']];
+        rows = data.edits.filter(item => matching(item.path)).map(item => '<tr><td><button class="path-button mono" type="button" data-open="file:'+esc(item.path)+'">'+esc(file(item.path))+'</button><span class="row-sub mono">'+esc(item.path)+'</span></td><td class="mono right">'+item.calls.length+'</td><td class="mono">'+step(rowByPart.get(item.calls.at(-1)).step)+'</td><td>'+rowButton('file:'+item.path,'查看 '+file(item.path))+'</td></tr>');
+      }
+      $('evidence-summary').textContent = description;
+      $('evidence-table').innerHTML = makeTable(headers, rows, '没有匹配的记录');
+      $('evidence-foot').textContent = (query ? '匹配 '+rows.length+' 条 · ' : '')+foot;
+    }
+    function renderTimeline() {
+      const query = $('timeline-search').value.trim().toLowerCase();
+      const current = target && absRecord(target);
+      const source = current?.key?.startsWith('ctx:') ? [...data.records, current] : data.records;
+      const rows = source.filter(row => [step(row.step),row.step,row.title,row.tool,row.id].join(' ').toLowerCase().includes(query)).sort((a,b) => a.part-b.part).map(row => {
+        const key = row.key ?? 'part:'+row.part;
+        const result = eventTags[row.part] ?? (row.exit === 0 ? ['退出 0','green'] : [row.tool === 'step-finish' ? '模型用量' : row.tool,'gray']);
+        return '<tr class="timeline-row'+(key===target?' target':'')+'" data-trace-key="'+esc(key)+'" tabindex="-1"><td class="mono">'+step(row.step)+'<span class="row-sub mono">'+positionLabel(row)+'</span></td><td><button class="path-button" type="button" data-open="'+key+'">'+esc(row.title)+'</button><span class="row-sub mono">'+esc(row.tool)+'</span></td><td class="mono">'+esc(row.time)+'</td><td>'+pill(...result)+'</td><td>'+rowButton(key,'查看 '+step(row.step))+'</td></tr>';
+      });
+      $('timeline-caption').textContent = current ? '已定位 '+step(current.step)+' · '+positionLabel(current) : '原型保留与分析相关的证据步骤';
+      $('timeline-table').innerHTML = makeTable([['步骤','16%'],['调用','43%'],['开始时间','14%'],['结果','21%'],['查看','6%','right']], rows, '没有匹配的步骤');
+    }
+    function recordLine(part) {
+      const row = rowByPart.get(part);
+      const tag = eventTags[row.part];
+      return '<div class="chain-line"><div><h3>'+esc(row.title)+'</h3><div class="event-meta mono">'+step(row.step)+' · PART '+row.part+' · '+row.time+'</div>'+(tag?'<p>'+pill(...tag)+'</p>':'')+'</div><button type="button" class="link-button" data-open="part:'+part+'">证据'+icon('chevron')+'</button></div>';
+    }
+    function showDrawer(key, {refresh = false, back = false} = {}) {
+      if (!drawer.open) {
+        drawerTrigger = document.activeElement;
+        drawerStack.length = 0;
+      }
+      const lastKey = drawer.dataset.key;
+      if (drawer.open && lastKey !== key && !back) drawerStack.push(lastKey);
+      let title, sub, body, foot = '';
+      if (key === 'glossary') {
+        title = '数据口径'; sub = '只读 SQLite 样本 · 2026-10-20 · 北京时间';
+        body = '<h3>重复动作</h3><p>读文件 17 / 17、命令 73 / 73 可识别。按相同键重复出现的次数计算，首次出现保留在分母。</p><h3>观测上下文</h3><p>100 / 101 个 STEP 有完整用量。含缓存口径为 input + cache read + cache write。样本窗口上限未提供。</p><h3>改动与编辑</h3><p>总量来自会话摘要，逐文件条目来自汇总一致的用户消息快照。编辑次数来自成功的工具调用。</p><h3>诊断</h3><p>5 次非零退出、2 个退出码为 0 的脚本失败、1 次超时、1 次中止。同一次中止的工具记录和消息错误合并计数。</p><pre>example.db\nses_ea8accd45ffeFkcwDAAu35CCFm</pre>';
+      } else if (key === 'events') {
+        title = '诊断事件'; sub = '9 条已识别事件 · 6 条关联链';
+        const visible = chains.filter(chain => eventsFilter === 'all' || chain.status === eventsFilter);
+        const choices = [['all','全部'],...Object.entries(classifications).map(([id,[label]]) => [id,label])];
+        body = '<label class="filter-field">恢复状态<select id="recovery-filter">'+choices.map(([id,label])=>'<option value="'+id+'" '+(id === eventsFilter?'selected':'')+'>'+label+'</option>').join('')+'</select></label>'+visible.map(chain => {
+          const [label,color] = classifications[chain.status];
+          return '<div class="chain-line"><div><h3>'+esc(chain.title)+'</h3><p>'+esc(chain.short)+'</p><p>'+pill(label,color)+' · '+chain.events.length+' 条</p></div><button type="button" class="link-button" data-open="chain:'+chain.key+'">查看'+icon('chevron')+'</button></div>';
+        }).join('');
+      } else if (key.startsWith('chain:')) {
+        const chain = caseByKey.get(key.slice(6));
+        title = chain.title; sub = chain.events.length+' 条诊断事件 · '+classifications[chain.status][0];
+        body = '<p>'+esc(chain.conclusion)+'</p><h3>关联步骤</h3>'+chain.related.map(recordLine).join('');
+        foot = jump('part:'+chain.events[0], '定位首条事件');
+      } else if (key === 'repeat') {
+        title = 'task-ledger.py put-issues'; sub = '2 次出现 · STEP 032 → STEP 035';
+        body = pill('失败后重试','amber')+'<h3>分组依据</h3><p>两次 Bash 的命令文本相同，工作目录均来自同条消息的路径信息。重试前 STEP 34 重写了输入文件。</p><pre>'+esc(data.repeat)+'</pre><h3>相关操作</h3>'+[138,146,149,160].map(recordLine).join('');
+        foot = jump('part:149','定位重试');
+      } else if (key.startsWith('file:')) {
+        const path = key.slice(5);
+        const diff = data.files.find(item => item.path === path);
+        const edit = data.edits.find(item => item.path === path);
+        title = file(path); sub = path;
+        body = '<h3>会话快照</h3><p>'+(diff ? '<span class="mono plus">+'+diff.add+'</span> / <span class="mono minus">−'+diff.del+'</span> · 用户消息 diff' : '逐文件 diff 未提供')+'</p><h3>显式编辑调用'+(edit ? ' · '+edit.calls.length+' 次' : '')+'</h3>'+(edit ? edit.calls.map(recordLine).join(''):'<p>未观测到该文件的显式 edit / write 调用。</p>');
+        if (edit) foot = jump('part:'+edit.calls[0],'定位首次编辑');
+      } else {
+        const row = absRecord(key);
+        if (!row) return;
+        title = row.title; sub = step(row.step)+' · '+positionLabel(row)+' · '+row.time;
+        if (key.startsWith('ctx:')) {
+          if (row.input === undefined) body = '<p>该请求被用户中止，未观测到 step-finish 用量。原始消息记录了 MessageAbortedError。</p><h3>原始记录</h3><p class="mono">msg_15784a344001mQUPyiy3JFwOwM</p>';
+          else {
+            const values = [['观测输入 Token',row.input+row.cacheRead+row.cacheWrite],['原始 input',row.input],['cache read',row.cacheRead],['cache write',row.cacheWrite],['output',row.output],['reasoning',row.reasoning]];
+            body = '<dl class="detail-values">'+values.map(([name,value])=>'<dt>'+name+'</dt><dd class="mono">'+fmt(value)+'</dd>').join('')+'<dt>窗口上限</dt><dd>未提供</dd></dl><h3>原始记录</h3><p class="mono">'+esc(row.id)+'</p>';
+          }
+        } else {
+          body = '<dl class="detail-values"><dt>工具</dt><dd class="mono">'+esc(row.tool)+'</dd><dt>工具状态</dt><dd class="mono">'+esc(row.status)+'</dd><dt>进程退出码</dt><dd class="mono">'+esc(row.exit ?? '未提供')+'</dd><dt>调用时间</dt><dd class="mono">'+fmt(row.ms)+' ms</dd></dl>'+(eventTags[row.part]?pill(...eventTags[row.part]):'')+'<h3>输出摘录</h3><pre>'+esc(row.evidence ?? '无摘录')+'</pre><h3>原始记录</h3><p class="mono">'+esc(row.id)+'<br>'+esc(row.call)+'</p>';
+        }
+        foot = jump(key);
+      }
+      if (drawerStack.length) foot = '<button type="button" class="button" data-back-drawer>返回上一级</button>'+foot;
+      $('drawer-title').textContent = title;
+      $('drawer-sub').textContent = sub;
+      $('drawer-body').innerHTML = body;
+      $('drawer-foot').innerHTML = foot || '<button type="button" class="button" data-close-drawer>关闭</button>';
+      drawer.dataset.key = key;
+      if (!drawer.open) drawer.showModal();
+      if (!refresh) {
+        $('drawer-body').scrollTop = 0;
+        $('drawer-title').focus();
+      } else $('recovery-filter')?.focus();
+    }
+    function goToRecord(key) {
+      target = key;
+      $('timeline-search').value = '';
+      drawer.close();
+      showView('timeline',key);
+    }
+
+    const canvas = $('context-chart');
+    let chartBounds;
+    function drawChart() {
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width) return;
+      const scale = window.devicePixelRatio || 1;
+      const width = rect.width, height = rect.height;
+      canvas.width = Math.round(width*scale); canvas.height = Math.round(height*scale);
+      const ctx = canvas.getContext('2d');
+      ctx.scale(scale,scale);
+      const top = 17, bottom = height - 28, left = 40, right = width - 23;
+      const maximum = chartMode === 'combined' ? 120000 : 15000;
+      const ticks = chartMode === 'combined' ? [0,30000,60000,90000,120000] : [0,5000,10000,15000];
+      const x = s => left+(right-left)*(s-1)/100;
+      const y = value => bottom-(bottom-top)*value/maximum;
+      chartBounds = {left,right,top,bottom,x,y,width};
+      ctx.font = '10px ui-monospace, monospace';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'right';
+      ticks.forEach(tick => {
+        ctx.strokeStyle = '#e9eaf0'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(left,y(tick)); ctx.lineTo(right,y(tick)); ctx.stroke();
+        ctx.fillStyle = '#5f6477'; ctx.fillText(tick ? tick/1000+'k' : '0',left-9,y(tick));
+      });
+      ctx.textAlign = 'center';
+      (width<430 ? [1,25,50,75,101] : [1,20,40,60,80,101]).forEach(tick => {
+        ctx.fillText(tick === 1 ? 'STEP 1' : tick,x(tick),bottom+15);
+      });
+      const plot = () => chartPoints.forEach((point,index) => {
+        const px = x(point.step), py = y(chartValue(point));
+        if (index === 0) ctx.moveTo(px,py); else ctx.lineTo(px,py);
+      });
+      ctx.beginPath(); plot(); ctx.lineTo(x(chartPoints.at(-1).step),bottom); ctx.lineTo(x(1),bottom); ctx.closePath();
+      ctx.fillStyle = '#efebff'; ctx.fill();
+      ctx.beginPath(); plot(); ctx.strokeStyle = '#674be7'; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.stroke();
+      function mark(number, color, dashed = false) {
+        const point = chartPoints[number-1];
+        const px = x(number), py = point ? y(chartValue(point)) : top;
+        if (dashed) {
+          ctx.setLineDash([3,3]); ctx.strokeStyle = color; ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(px,top); ctx.lineTo(px,bottom); ctx.stroke(); ctx.setLineDash([]);
+        }
+        if (point) {
+          ctx.beginPath(); ctx.arc(px,py,4,0,Math.PI*2); ctx.fillStyle = color; ctx.fill();
+          ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2; ctx.stroke();
+        }
+      }
+      mark(97,'#b86a19',true); mark(101,'#8a90a5',true);
+      const peakPoint = peak();
+      mark(peakPoint.step,'#5d3edb');
+      const label = fmt(chartValue(peakPoint));
+      const labelWidth = 57, labelHeight = 19;
+      const labelX = Math.min(width-labelWidth-3,Math.max(left,x(peakPoint.step)-labelWidth-8));
+      const labelY = Math.max(2,y(chartValue(peakPoint))-11);
+      ctx.fillStyle = '#6348dd'; ctx.beginPath(); ctx.roundRect(labelX,labelY,labelWidth,labelHeight,4); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.font = '600 10px ui-monospace,monospace'; ctx.fillText(label,labelX+labelWidth/2,labelY+labelHeight/2);
+      if (selectedPoint && selectedPoint !== peakPoint.step) mark(selectedPoint,'#5541b6',true);
+    }
+    function setPoint(number) {
+      if (!chartBounds) return;
+      selectedPoint = Math.max(1,Math.min(101,number));
+      drawChart();
+      const point = chartPoints[selectedPoint-1];
+      const tip = $('chart-tip');
+      tip.innerHTML = step(selectedPoint)+'<b class="mono">'+(point ? fmt(chartValue(point))+' Token' : '未记录')+'</b>';
+      tip.style.left = Math.min(chartBounds.width-96, Math.max(12,chartBounds.x(selectedPoint)-45))+'px';
+      tip.style.top = Math.max(38, point ? chartBounds.y(chartValue(point))-48 : 38)+'px';
+      tip.hidden = false;
+    }
+    function clearPoint() {
+      selectedPoint = null; $('chart-tip').hidden = true; drawChart();
+    }
+    canvas.addEventListener('pointermove', event => {
+      if (!chartBounds) return;
+      setPoint(Math.round((event.offsetX-chartBounds.left)/(chartBounds.right-chartBounds.left)*100)+1);
+    });
+    canvas.addEventListener('pointerleave',clearPoint);
+    canvas.addEventListener('click',() => showDrawer('ctx:'+(selectedPoint ?? peak().step)));
+    canvas.addEventListener('blur',clearPoint);
+    canvas.addEventListener('keydown',event=>{
+      if (['ArrowLeft','ArrowRight','Home','End','Enter',' '].includes(event.key)) event.preventDefault();
+      if (event.key === 'ArrowLeft') setPoint((selectedPoint ?? peak().step)-1);
+      if (event.key === 'ArrowRight') setPoint((selectedPoint ?? peak().step)+1);
+      if (event.key === 'Home') setPoint(1);
+      if (event.key === 'End') setPoint(101);
+      if (event.key === 'Enter' || event.key === ' ') showDrawer('ctx:'+(selectedPoint ?? peak().step));
+    });
+    new ResizeObserver(drawChart).observe(canvas);
+    function setChartMode(mode) {
+      chartMode = mode;
+      document.querySelectorAll('[data-mode]').forEach(button => button.setAttribute('aria-pressed',button.dataset.mode === mode));
+      const point = peak();
+      $('metric-peak').textContent = fmt(chartValue(point));
+      $('metric-peak-meta').textContent = step(point.step)+' · 100 / 101 个 STEP 有数据';
+      $('legend-label').textContent = mode === 'combined' ? '观测输入 Token' : '原始 input Token';
+      canvas.setAttribute('aria-label','逐 STEP 输入 Token，峰值 '+step(point.step)+' 为 '+fmt(chartValue(point))+'，STEP 101 未记录。用左右方向键选择，按回车查看详情');
+      clearPoint();
+    }
+    $('evidence-search').addEventListener('input',renderEvidence);
+    $('timeline-search').addEventListener('input',renderTimeline);
+    $('close-drawer').addEventListener('click',() => drawer.close());
+    drawer.addEventListener('click',event => { if (event.target === drawer) drawer.close(); });
+    drawer.addEventListener('close', () => { if (drawerTrigger?.isConnected && drawerTrigger.offsetParent) drawerTrigger.focus(); });
+    drawer.addEventListener('change',event => {
+      if (event.target.id === 'recovery-filter') {
+        eventsFilter = event.target.value; showDrawer('events',{refresh:true});
+      }
+    });
+    document.addEventListener('click',event => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      const {view, side, table, evidence, mode, open} = button.dataset;
+      if (view) showView(view);
+      if (table || evidence) selectTable(table || evidence,Boolean(evidence));
+      if (mode) setChartMode(mode);
+      if (open) showDrawer(open);
+      if (button.hasAttribute('data-peak')) showDrawer('ctx:'+peak().step);
+      if (button.hasAttribute('data-close-drawer')) drawer.close();
+      if (button.hasAttribute('data-back-drawer') && drawerStack.length) showDrawer(drawerStack.pop(),{back:true});
+      if (button.dataset.jump) goToRecord(button.dataset.jump);
+      if (side) {
+        $('db-info').hidden = side !== 'database';
+        $('side-caption').textContent = side === 'database' ? '样本会话' : '已导入';
+        document.querySelectorAll('[data-side]').forEach(item => item.setAttribute('aria-pressed',item.dataset.side === side));
+      }
+    });
+    renderEvidence(); setChartMode('combined');
+  </script>
+</body>
+</html>

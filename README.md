@@ -57,3 +57,9 @@ npm start
 npm test
 npm run build
 ```
+
+## 工程文档
+
+- [技术架构](docs/ARCHITECTURE.md)
+- [界面设计规范](docs/DESIGN.md)
+- [需求与原型](docs/requirements/README.md)

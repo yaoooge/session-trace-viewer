@@ -1,0 +1,18 @@
+:root {
+  color: #12141f;
+  background: #f5f5f8;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  font-synthesis: none;
+  --ink: #12141f;
+  --muted: #5f616f;
+  --line: #e3e4ea;
+  --panel: #fcfcfe;
+  --blue: #3f72e8;
+  --blue-soft: #edf3ff;
+  --brand: #6246ea;
+  --brand-deep: #4c32d9;
+  --brand-soft: #efedfd;
+  --danger: #bf343b;
+
+  --mono: "SFMono-Regular", "Cascadia Code", Consolas, monospace;
+}
