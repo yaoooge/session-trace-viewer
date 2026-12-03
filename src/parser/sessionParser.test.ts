@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseSession } from './sessionParser'
+import { parseSession, parseSessionFile, serializeSessionArchive } from './sessionParser'
 
 describe('parseSession', () => {
   it('parses HarmonyBot markdown steps and tool payloads', () => {
@@ -94,5 +94,60 @@ rawOutput:
     expect(trace.metadata.startedAtMs).toBe(100)
     expect(trace.metadata.durationStartMs).toBe(100)
     expect(trace.metadata.durationEndMs).toBe(2_200)
+  })
+})
+
+describe('session archive round trip', () => {
+  it('restores the original OpenCode source, metadata, timings, tokens and tool data', () => {
+    const tokens = { total: 31, input: 10, output: 5, reasoning: 2, cache: { read: 12, write: 2 } }
+    const content = JSON.stringify({
+      info: { title: 'Original', time: { created: 100 } },
+      messages: [
+        { info: { role: 'user', time: { created: 100 } }, parts: [{ type: 'text', text: '运行检查' }] },
+        {
+          info: { role: 'assistant', time: { created: 110, completed: 520 }, tokens },
+          parts: [
+            { type: 'step-start', time: { start: 110 } },
+            { type: 'tool', tool: 'read', state: { status: 'completed', input: { path: 'demo.txt' }, output: 'ok', time: { start: 180, end: 300 } } },
+            { type: 'step-finish', time: { end: 520 }, tokens },
+          ],
+        },
+      ],
+      additionalData: { opaque: ['完整', 0, false] },
+    }, null, 2) + '\n'
+    const fileName = 'original.json'
+    const title = 'Renamed session'
+    const databasePath = '/tmp/opencode.db'
+    const archive = serializeSessionArchive({ fileName, content, title, databasePath })
+    const imported = parseSessionFile(archive, 'renamed-export.session.json')
+
+    expect(imported).toEqual({ content, databasePath, trace: { ...parseSession(content, fileName), title } })
+    expect(imported.trace.metadata).toMatchObject({ durationMs: 420, durationSource: 'wall-clock' })
+    expect(imported.trace.tokens).toMatchObject({ total: 31, reasoning: 2, cacheRead: 12, cacheWrite: 2 })
+    expect(imported.trace.steps.map(({ type }) => type)).toEqual(['text', 'step-start', 'tool', 'step-finish'])
+    expect(imported.trace.steps[2]).toMatchObject({ durationMs: 120, rawInput: { path: 'demo.txt' }, rawOutput: 'ok' })
+    expect(imported.trace.steps[3].tokens).toMatchObject({ total: 31, cacheRead: 12 })
+    expect(serializeSessionArchive({ ...imported.trace, content: imported.content, databasePath: imported.databasePath })).toBe(archive)
+  })
+
+  it('keeps HarmonyBot Markdown verbatim and parses it with its original filename', () => {
+    const content = ['# 会话', '', '> duration: 1200ms', '', '### Steps', '', '#### 1. thought', '', '检查文件', ''].join('\r\n')
+    const fileName = 'harmony.markdown'
+    const trace = parseSession(content, fileName)
+    const archive = serializeSessionArchive({ fileName, content, title: trace.title })
+    const imported = parseSessionFile(archive, 'harmony.session.json')
+
+    expect(imported.content).toBe(content)
+    expect(imported.trace).toEqual(trace)
+    expect(imported.trace.format).toBe('harmonybot-markdown')
+    expect(imported.trace.metadata.reportedAssistantDurationMs).toBe(1200)
+    expect(imported.trace.tokens.source).toBe('missing')
+  })
+
+  it('rejects unsupported versions and missing data in recognized archives', () => {
+    const archive = JSON.parse(serializeSessionArchive({ fileName: 'original.json', content: '{}', title: 'Original' }))
+
+    expect(() => parseSessionFile(JSON.stringify({ ...archive, version: 2 }), 'export.json')).toThrow('不支持此会话导出版本')
+    expect(() => parseSessionFile(JSON.stringify({ ...archive, content: null }), 'export.json')).toThrow('缺少必要数据')
   })
 })

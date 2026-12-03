@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import { Check, FileJson2, FileText, FolderPlus, History, Inbox, Pencil, Plus, Search, Trash2, X } from 'lucide-vue-next'
+import { Check, Download, FileJson2, FileText, FolderPlus, History, Inbox, Pencil, Plus, Search, Trash2, X } from 'lucide-vue-next'
 import { formatDateTime } from '@/format/time'
 import { isDatabaseSession, type StoredSession } from '@/types'
 
@@ -11,6 +11,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   open: [session: StoredSession]
+  export: [session: StoredSession]
   rename: [session: StoredSession, title: string]
   remove: [session: StoredSession]
   addToGroup: [ids: string[]]
@@ -126,6 +127,7 @@ function submitRename(session: StoredSession) {
               <td class="numeric-cell">{{ session.stepCount.toLocaleString('zh-CN') }}</td>
               <td>
                 <div class="history-actions">
+                  <button class="table-icon" type="button" title="导出会话" :aria-label="'导出 ' + session.title" @click="emit('export', session)"><Download :size="14" /></button>
                   <button class="table-icon" type="button" title="加入分组" :aria-label="'将 ' + session.title + ' 加入分组'" @click="emit('addToGroup', [session.id])"><FolderPlus :size="14" /></button>
                   <button class="table-icon" type="button" title="重命名" :aria-label="'重命名 ' + session.title" @click="startRename(session)"><Pencil :size="14" /></button>
                   <button class="table-icon danger-action" type="button" title="移除会话" :aria-label="'移除 ' + session.title" @click="emit('remove', session)"><Trash2 :size="14" /></button>

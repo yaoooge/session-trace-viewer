@@ -123,7 +123,7 @@ function closeFromBackdrop(event: MouseEvent) {
         <div class="drawer-drop" :class="{ dragging }" @dragover.prevent="dragging = !busy" @dragleave.prevent="dragging = false" @drop.prevent="dropFile">
           <Upload :size="25" /><strong>{{ file?.name ?? '将会话文件拖到这里' }}</strong>
           <button type="button" class="button secondary" :disabled="busy" @click="input?.click()"><FolderOpen :size="15" /> {{ file ? '更换文件' : '选择文件' }}</button>
-          <small>OpenCode JSON 或 HarmonyBot Markdown</small>
+          <small>OpenCode JSON、HarmonyBot Markdown 或 Viewer 导出文件</small>
           <input ref="input" type="file" accept=".md,.markdown,.json" aria-label="会话文件" hidden @change="changeFile" />
         </div>
         <p v-if="fileError" class="drawer-error" role="alert">{{ fileError }}</p>

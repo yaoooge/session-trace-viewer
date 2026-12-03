@@ -9,6 +9,7 @@ import {
   ChevronRight,
   ChevronsDown,
   ChevronsUp,
+  Download,
   FileUp,
   FileJson2,
   FileText,
@@ -24,7 +25,6 @@ import {
 } from 'lucide-vue-next'
 import ImportDrawer from '@/components/ImportDrawer.vue'
 import StatsGrid from '@/components/StatsGrid.vue'
-import TimelineItem from '@/components/TimelineItem.vue'
 import StepGroup from '@/components/StepGroup.vue'
 import StepSelectionSummary from '@/components/StepSelectionSummary.vue'
 import TaskPhase from '@/components/TaskPhase.vue'
@@ -36,7 +36,7 @@ import SessionComparison from '@/components/SessionComparison.vue'
 import TokenBreakdown from '@/components/TokenBreakdown.vue'
 import DurationTimeline from '@/components/DurationTimeline.vue'
 import { fetchSessionById, type SessionDatabaseSource } from '@/api/sessionApi'
-import { parseSession } from '@/parser/sessionParser'
+import { parseSession, parseSessionFile, serializeSessionArchive } from '@/parser/sessionParser'
 import { countTraceSteps, groupTraceSteps, isExecutionStepGroup, summarizeTraceStepGroups } from '@/model/stepGroups'
 import { buildTaskPhases, taskPhaseForStep } from '@/model/taskPhases'
 import { buildDurationTimeline } from '@/model/durationTimeline'
@@ -45,12 +45,12 @@ import { isFailedStep, toolKey } from '@/model/traceSteps'
 import { addStoredGroupSessions, createStoredGroup, deleteStoredGroup, deleteStoredSession, listStoredGroups, listStoredSessions, renameStoredSession, saveStoredSession, updateStoredGroup } from '@/storage/sessionStore'
 import type { TraceTaskPhase } from '@/model/taskPhases'
 import { isDatabaseSession } from '@/types'
-import type { SessionTrace, StepType, StoredSession, StoredSessionGroup, TraceStep, TraceStepGroup } from '@/types'
+import type { SessionTrace, StepType, StoredSession, StoredSessionGroup, TimelineStepEntry, TraceStep, TraceStepGroup } from '@/types'
 
 const SessionProcess = defineAsyncComponent(() => import('@/components/SessionProcess.vue'))
 
 const trace = ref<SessionTrace>()
-const selectedStep = ref<TraceStep>()
+const timelineDetails = ref<TimelineStepEntry & { part?: TraceStep }>()
 const query = ref('')
 const selectedTypes = ref<StepType[]>([])
 const onlyFailed = ref(false)
@@ -63,7 +63,6 @@ const sessionIdError = ref('')
 const filterOpen = ref(false)
 const storedSessions = ref<StoredSession[]>([])
 const activeSessionId = ref<string>()
-const collapsedGroupIds = ref<Set<string>>(new Set())
 const expandedTaskPhaseIds = ref<Set<string>>(new Set())
 const selectedGroupIds = ref<Set<string>>(new Set())
 const section = ref<'history' | 'groups'>('history')
@@ -90,7 +89,6 @@ const timelineHeading = ref<HTMLElement>()
 const timelineView = ref<'list' | 'duration'>('list')
 const sessionView = ref<'overview' | 'process' | 'timeline'>('overview')
 const processVisited = ref(false)
-const locatedStepId = ref<string>()
 const sessionViews = [
   { id: 'overview', label: '会话概览', icon: LayoutGrid },
   { id: 'process', label: '过程分析', icon: ChartSpline },
@@ -111,6 +109,7 @@ const traceFormat = computed(() => {
 })
 
 const sessionsById = computed(() => new Map(storedSessions.value.map((session) => [session.id, session])))
+const activeSession = computed(() => activeSessionId.value ? sessionsById.value.get(activeSessionId.value) : undefined)
 const summaries = new WeakMap<StoredSession, ComparisonSession>()
 const comparisonSessions = computed(() => {
   return (activeGroup.value?.sessionIds ?? []).flatMap((id) => {
@@ -161,7 +160,6 @@ const filteredSteps = computed(() => {
   })
 })
 
-const maxDuration = computed(() => Math.max(0, ...filteredSteps.value.map((step) => step.durationMs ?? 0)))
 const stepGroups = computed(() => groupTraceSteps(trace.value?.steps ?? []))
 const filteredStepIds = computed(() => new Set(filteredSteps.value.map((step) => step.id)))
 const visibleGroups = computed(() => stepGroups.value
@@ -196,9 +194,6 @@ const visibleTaskPhases = computed(() => taskPhases.value.flatMap((phase) => {
     : entries.reduce((total, entry) => total + entry.steps.length, 0)
   return entries.length ? [{ phase, entries, totalStepCount, visibleStepCount }] : []
 }))
-const allGroupsCollapsed = computed(() =>
-  visibleGroups.value.length > 0 && visibleGroups.value.every(({ group }) => collapsedGroupIds.value.has(group.id)),
-)
 const allTaskPhasesCollapsed = computed(() =>
   visibleTaskPhases.value.length > 0
   && visibleTaskPhases.value.every(({ phase }) => !expandedTaskPhaseIds.value.has(phase.id)),
@@ -226,20 +221,21 @@ async function loadFile(file: File) {
 
 async function loadContent(content: string, fileName: string, size: number, preferredId?: string, databasePath?: string) {
   const groupId = importGroupId.value
-  const parsed = parseSession(content, fileName)
-  const id = preferredId ?? await contentId(content)
-  const existingTitle = storedSessions.value.find((session) => session.id === id)?.title
-  if (existingTitle) parsed.title = existingTitle
+  const source = parseSessionFile(content, fileName)
+  const parsed = source.trace
+  const id = preferredId ?? await contentId(source.content)
+  const existing = sessionsById.value.get(id)
+  if (existing?.title) parsed.title = existing.title
   await saveStoredSession({
     id,
-    fileName,
+    fileName: parsed.fileName,
     title: parsed.title,
     format: parsed.format,
     uploadedAt: Date.now(),
-    size,
+    size: source.content === content ? size : new Blob([source.content]).size,
     stepCount: countTraceSteps(parsed.steps),
-    content,
-    databasePath,
+    content: source.content,
+    databasePath: databasePath ?? source.databasePath ?? existing?.databasePath,
   }, groupId)
   if (groupId) {
     const [sessions, updatedGroups] = await Promise.all([readSessions(), listStoredGroups()])
@@ -286,13 +282,32 @@ function openStored(session: StoredSession, fromGroup = false) {
   }
 }
 
+function exportSession(session: StoredSession) {
+  error.value = ''
+  try {
+    const archive = new Blob([serializeSessionArchive(session)], { type: 'application/json' })
+    const link = document.createElement('a')
+    const fileName = session.fileName.replace(/[\\/]/g, '_').replace(/\.(json|md|markdown)$/i, '')
+    const url = URL.createObjectURL(archive)
+    link.href = url
+    link.download = `${fileName || 'session'}.session.json`
+    try {
+      link.click()
+    } finally {
+      window.setTimeout(() => URL.revokeObjectURL(url), 1_000)
+    }
+  } catch (cause) {
+    error.value = `导出失败：${cause instanceof Error ? cause.message : String(cause)}`
+  }
+}
+
 function showTrace(parsed: SessionTrace, id: string, fromGroup = false) {
   importOpen.value = false
   section.value = fromGroup ? 'groups' : 'history'
   if (!fromGroup) activeGroupId.value = undefined
   activeSessionId.value = id
   trace.value = parsed
-  selectedStep.value = undefined
+  timelineDetails.value = undefined
   query.value = ''
   selectedTypes.value = []
   onlyFailed.value = false
@@ -300,12 +315,10 @@ function showTrace(parsed: SessionTrace, id: string, fromGroup = false) {
   timelineView.value = 'list'
   sessionView.value = 'overview'
   processVisited.value = false
-  locatedStepId.value = undefined
   delete sessionScroll.overview
   delete sessionScroll.process
   delete sessionScroll.timeline
   filterOpen.value = false
-  collapsedGroupIds.value = defaultCollapsedGroups(parsed.steps)
   expandedTaskPhaseIds.value = new Set()
   selectedGroupIds.value = new Set()
   error.value = ''
@@ -436,7 +449,6 @@ async function openComparedTimeline(session: StoredSession, tool?: string | null
   timelineTool.value = tool
   onlyFailed.value = failedOnly
   if (tool !== undefined) {
-    collapsedGroupIds.value = new Set()
     expandVisibleTaskPhases()
   }
   sessionView.value = 'timeline'
@@ -499,7 +511,7 @@ async function showWorkspace(destination: 'history' | 'groups', groupId?: string
   }
   activeGroupId.value = groupId
   trace.value = undefined
-  selectedStep.value = undefined
+  timelineDetails.value = undefined
   selectedGroupIds.value = new Set()
   error.value = ''
   activeSessionId.value = undefined
@@ -517,8 +529,8 @@ function openImport(groupId?: string) {
   importOpen.value = true
 }
 
-function selectStep(step: TraceStep) {
-  selectedStep.value = step
+function openDurationStep(group: TraceStepGroup) {
+  timelineDetails.value = visibleGroups.value.find((entry) => entry.group.id === group.id)
 }
 
 async function showSessionView(view: typeof sessionView.value, restoreScroll = true) {
@@ -530,7 +542,7 @@ async function showSessionView(view: typeof sessionView.value, restoreScroll = t
   if (restoreScroll) window.scrollTo(0, sessionScroll[view] ?? 0)
 }
 
-async function locateAnalysisStep(step: TraceStep) {
+async function locateAnalysisStep(step: TraceStep, openPart: boolean) {
   const group = stepGroups.value.find((entry) => entry.steps.some((part) => part.id === step.id))
   if (!group) return
   query.value = ''
@@ -538,26 +550,13 @@ async function locateAnalysisStep(step: TraceStep) {
   onlyFailed.value = false
   timelineTool.value = undefined
   timelineView.value = 'list'
-  collapsedGroupIds.value = new Set([...collapsedGroupIds.value].filter((id) => id !== group.id))
   const phase = taskPhaseForStep(taskPhases.value, group.steps.at(-1)?.index ?? step.index)
   if (phase) expandedTaskPhaseIds.value = new Set([...expandedTaskPhaseIds.value, phase.id])
-  locatedStepId.value = step.id
   await showSessionView('timeline', false)
-  await nextTick()
-  const target = document.getElementById('timeline-part-' + step.id)
+  const target = document.getElementById(group.id)?.querySelector<HTMLButtonElement>('.step-group-main')
   target?.focus({ preventScroll: true })
   target?.scrollIntoView({ block: 'center' })
-}
-
-function defaultCollapsedGroups(steps: TraceStep[]) {
-  return new Set(groupTraceSteps(steps).map((group) => group.id))
-}
-
-function toggleGroup(group: TraceStepGroup) {
-  const next = new Set(collapsedGroupIds.value)
-  if (next.has(group.id)) next.delete(group.id)
-  else next.add(group.id)
-  collapsedGroupIds.value = next
+  timelineDetails.value = { group, steps: group.steps, part: openPart ? step : undefined }
 }
 
 function toggleTaskPhase(phase: TraceTaskPhase) {
@@ -576,15 +575,6 @@ function toggleGroupSelection(group: TraceStepGroup) {
 
 function clearGroupSelection() {
   selectedGroupIds.value = new Set()
-}
-
-function toggleAllGroups() {
-  if (allGroupsCollapsed.value) {
-    collapsedGroupIds.value = new Set()
-    expandVisibleTaskPhases()
-  } else {
-    collapsedGroupIds.value = new Set(visibleGroups.value.map(({ group }) => group.id))
-  }
 }
 
 function expandVisibleTaskPhases() {
@@ -694,6 +684,7 @@ onMounted(async () => {
       :loading="historyLoading"
       :error="importOpen ? '' : error"
       @open="openStored($event)"
+      @export="exportSession"
       @rename="renameStored"
       @remove="requestRemoval"
       @add-to-group="openGroupDialog('choose', $event)"
@@ -737,6 +728,7 @@ onMounted(async () => {
         <div class="workspace-actions">
             <button v-if="section === 'groups' && activeGroup" class="button secondary" @click="openComparison()"><ArrowLeft :size="15" /> 返回分组</button>
             <button v-else class="button secondary" @click="showWorkspace('history')"><ArrowLeft :size="15" /> 返回历史</button>
+            <button v-if="activeSession" class="button secondary" type="button" @click="exportSession(activeSession)"><Download :size="15" /> 导出会话</button>
             <button v-if="section === 'history'" class="button primary" type="button" @click="openImport()"><FileUp :size="15" /> 导入会话</button>
         </div>
       </section>
@@ -791,11 +783,6 @@ onMounted(async () => {
                 <ChevronsUp v-else :size="15" />
                 {{ allTaskPhasesCollapsed ? '全部 Task 展开' : '全部 Task 折叠' }}
               </button>
-              <button v-if="timelineView === 'list'" class="button secondary group-toggle" @click="toggleAllGroups">
-                <ChevronsDown v-if="allGroupsCollapsed" :size="15" />
-                <ChevronsUp v-else :size="15" />
-                {{ allGroupsCollapsed ? '全部 STEP 展开' : '全部 STEP 折叠' }}
-              </button>
               <label class="search-box"><Search :size="15" /><input v-model="query" type="search" aria-label="搜索命令、文件或输出" placeholder="搜索命令、文件或输出" /><button v-if="query" aria-label="清空搜索" @click="query = ''"><X :size="13" /></button></label>
               <button class="button secondary" :class="{ active: onlyFailed }" :aria-pressed="onlyFailed" type="button" @click="onlyFailed = !onlyFailed">仅异常</button>
               <div class="filter-wrap">
@@ -815,7 +802,7 @@ onMounted(async () => {
             <button type="button" class="button secondary" @click="timelineTool = undefined; onlyFailed = false"><X :size="14" /> 清除工具筛选</button>
           </div>
           <StepSelectionSummary v-if="selectedGroupSummary.stepCount" :summary="selectedGroupSummary" @clear="clearGroupSelection" />
-          <DurationTimeline v-if="timelineView === 'duration'" :timeline="durationTimeline" :visible-ids="visibleGroupIds" :metadata="trace.metadata" />
+          <DurationTimeline v-if="timelineView === 'duration'" :timeline="durationTimeline" :visible-ids="visibleGroupIds" :metadata="trace.metadata" @open-step="openDurationStep" />
           <div v-else-if="visibleGroups.length" class="timeline-list" :class="{ 'has-task-phases': taskPhases.length }">
             <template v-if="taskPhases.length">
               <TaskPhase
@@ -831,15 +818,12 @@ onMounted(async () => {
                   v-for="groupEntry in entry.entries"
                   :key="groupEntry.group.id"
                   :group="groupEntry.group"
-                  :collapsed="collapsedGroupIds.has(groupEntry.group.id)"
                   :visible-count="groupEntry.steps.length"
                   :selectable="isExecutionStepGroup(groupEntry.group)"
                   :selected="selectedGroupIds.has(groupEntry.group.id)"
-                  @toggle="toggleGroup"
+                  @open="timelineDetails = groupEntry"
                   @select="toggleGroupSelection"
-                >
-                  <TimelineItem v-for="step in groupEntry.steps" :id="'timeline-part-' + step.id" :key="step.id" :step="step" :selected="selectedStep?.id === step.id || locatedStepId === step.id" :max-duration="maxDuration" @select="selectStep" />
-                </StepGroup>
+                />
               </TaskPhase>
             </template>
             <template v-else>
@@ -847,15 +831,12 @@ onMounted(async () => {
                 v-for="entry in visibleGroups"
                 :key="entry.group.id"
                 :group="entry.group"
-                :collapsed="collapsedGroupIds.has(entry.group.id)"
                 :visible-count="entry.steps.length"
                 :selectable="isExecutionStepGroup(entry.group)"
                 :selected="selectedGroupIds.has(entry.group.id)"
-                @toggle="toggleGroup"
+                @open="timelineDetails = entry"
                 @select="toggleGroupSelection"
-              >
-                <TimelineItem v-for="step in entry.steps" :id="'timeline-part-' + step.id" :key="step.id" :step="step" :selected="selectedStep?.id === step.id || locatedStepId === step.id" :max-duration="maxDuration" @select="selectStep" />
-              </StepGroup>
+              />
             </template>
           </div>
           <div v-else class="empty-state"><Search :size="24" /><h3>没有匹配步骤</h3><p>调整关键词或筛选条件后重试。</p></div>
@@ -864,7 +845,7 @@ onMounted(async () => {
     </template>
     </main>
 
-    <DetailPanel :step="selectedStep" @close="selectedStep = undefined" />
+    <DetailPanel :selection="timelineDetails" @close="timelineDetails = undefined" />
     <ImportDrawer v-model="importOpen" :group="importGroup" :sessions="storedSessions" :file-busy="loading" :database-busy="sessionIdLoading" :history-busy="groupBusy" :file-error="error" :database-error="sessionIdError" :history-error="groupImportError" :imported-paths="importedPaths" @file="loadFile" @session-id="loadSessionId" @add-sessions="addGroupMembers" />
     <SessionGroupDialog
       v-if="groupDialogMode"

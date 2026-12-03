@@ -1,16 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import { Activity, ArrowLeft, ArrowRight, ArrowUpRight, Check, Coins, Diff, Info, List, Repeat2, Search, TriangleAlert, X } from 'lucide-vue-next'
+import { Activity, ArrowLeft, ArrowRight, ArrowUpRight, Check, Diff, Info, List, Repeat2, Search, TriangleAlert, X } from 'lucide-vue-next'
 import PartDetails from './PartDetails.vue'
+import StepDetails from './StepDetails.vue'
 import StepTokenChart from './StepTokenChart.vue'
-import TimelineItem from './TimelineItem.vue'
-import { formatTime } from '@/format/time'
 import { analyzeSession, type DiagnosticChain, type DiagnosticKind, type Evidence, type RepeatGroup, type RepeatReason } from '@/model/sessionAnalysis'
 import { buildStepTokenPoints, contextCompactions, largestTokenSteps, type StepTokenMarker, type StepTokenPoint } from '@/model/stepTokenUsage'
 import type { SessionTrace, TraceStep, TraceStepGroup } from '@/types'
 
 const props = defineProps<{ trace: SessionTrace; groups: TraceStepGroup[] }>()
-const emit = defineEmits<{ jump: [step: TraceStep] }>()
+const emit = defineEmits<{ jump: [step: TraceStep, openPart: boolean] }>()
 const analysis = computed(() => analyzeSession(props.trace, props.groups))
 const points = computed(() => buildStepTokenPoints(props.groups))
 const chartMarkers = computed(() => {
@@ -46,10 +45,7 @@ type Detail =
   | { type: 'part'; evidence: Evidence; initialTab?: 'input' }
   | { type: 'events' | 'definitions' }
 const detail = ref<Detail>()
-const stepTab = ref<'parts' | 'tokens'>('parts')
-const stepPartMaxDuration = computed(() => detail.value?.type === 'point'
-  ? detail.value.point.group.steps.reduce((max, part) => Math.max(max, part.durationMs ?? 0), 0)
-  : 0)
+const stepDetails = ref<InstanceType<typeof StepDetails>>()
 const stack: Detail[] = []
 const dialog = ref<HTMLDialogElement>()
 const heading = ref<HTMLElement>()
@@ -88,7 +84,6 @@ const location = computed(() => {
 async function open(value: Detail) {
   if (detail.value) stack.push(detail.value)
   else trigger.value = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
-  if (value.type === 'point') stepTab.value = 'parts'
   detail.value = value
   await nextTick()
   if (!dialog.value?.open) dialog.value?.showModal()
@@ -108,12 +103,9 @@ async function back() {
   const leaving = detail.value
   detail.value = stack.pop()
   await nextTick()
-  if (detail.value?.type === 'point' && leaving?.type === 'part') {
-    const row = document.getElementById('analysis-part-' + leaving.evidence.part.id)
-    if (row) {
-      row.focus()
-      return
-    }
+  if (detail.value?.type === 'point' && leaving?.type === 'part' && stepDetails.value) {
+    stepDetails.value.focusPart(leaving.evidence.part)
+    return
   }
   heading.value?.focus()
 }
@@ -126,9 +118,10 @@ function closed() {
 }
 
 function jump(part: TraceStep) {
+  const openPart = detail.value?.type !== 'point'
   jumping = true
   dialog.value?.close()
-  emit('jump', part)
+  emit('jump', part, openPart)
 }
 
 function selectEvidence(tab: typeof evidenceTab.value, scroll = false) {
@@ -272,39 +265,7 @@ function selectEvidence(tab: typeof evidenceTab.value, scroll = false) {
             <ul class="process-detail-list"><li v-for="call in detail.calls" :key="call.part.id"><div><strong>{{ label(call) }}</strong><small>{{ displayName(call.part) }}</small></div><button class="process-text-button" type="button" @click="open({type:'part',evidence:call})">证据 <ArrowUpRight :size="13" /></button></li></ul>
           </template>
           <template v-else-if="detail.type === 'point'">
-            <dl class="process-step-summary">
-              <div><dt>PART</dt><dd>{{ n(detail.point.group.steps.length) }}</dd></div>
-              <div><dt>工具调用</dt><dd>{{ n(detail.point.group.toolCount) }} 次</dd></div>
-              <div><dt>耗时</dt><dd>{{ detail.point.group.durationMs === undefined ? '未提供' : n(detail.point.group.durationMs) + ' ms' }}</dd></div>
-            </dl>
-            <p v-if="detail.point.group.startMs !== undefined || detail.point.group.endMs !== undefined" class="process-detail-summary mono" aria-label="STEP 起止时间">
-              {{ formatTime(detail.point.group.startMs) }} → {{ formatTime(detail.point.group.endMs) }}
-            </p>
-            <div class="process-tabs process-step-tabs" role="group" aria-label="STEP 详情">
-              <button type="button" :aria-pressed="stepTab === 'parts'" @click="stepTab = 'parts'"><List :size="15" /> PART 列表</button>
-              <button type="button" :aria-pressed="stepTab === 'tokens'" @click="stepTab = 'tokens'"><Coins :size="15" /> Token</button>
-            </div>
-            <ul v-if="stepTab === 'parts'" class="process-step-parts" aria-label="STEP 的 PART">
-              <li v-for="part in detail.point.group.steps" :key="part.id">
-                <TimelineItem
-                  :id="'analysis-part-' + part.id"
-                  :step="part"
-                  :selected="false"
-                  :max-duration="stepPartMaxDuration"
-                  @select="openStepPart"
-                />
-              </li>
-            </ul>
-            <dl v-else class="process-values process-step-tokens">
-              <dt>上报总量</dt><dd>{{ n(detail.point.total) }}</dd>
-              <dt>扣除缓存读</dt><dd>{{ n(detail.point.withoutCacheRead) }}</dd>
-              <dt>观测输入</dt><dd>{{ n(detail.point.context) }}</dd>
-              <dt>原始 input</dt><dd>{{ n(detail.point.input) }}</dd>
-              <dt>缓存读</dt><dd>{{ n(detail.point.usage?.cacheRead) }}</dd>
-              <dt>缓存写</dt><dd>{{ n(detail.point.usage?.cacheWrite) }}</dd>
-              <dt>输出</dt><dd>{{ n(detail.point.usage?.output) }}</dd>
-              <dt>推理</dt><dd>{{ n(detail.point.usage?.reasoning) }}</dd>
-            </dl>
+            <StepDetails ref="stepDetails" :group="detail.point.group" :point="detail.point" @select="openStepPart" />
           </template>
           <template v-else-if="detail.type === 'part'">
             <PartDetails

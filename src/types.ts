@@ -58,6 +58,11 @@ export interface TraceStepGroup {
   tokens: TokenUsage
 }
 
+export interface TimelineStepEntry {
+  group: TraceStepGroup
+  steps: TraceStep[]
+}
+
 export interface SessionMetadata {
   directory?: string
   startedAtMs?: number

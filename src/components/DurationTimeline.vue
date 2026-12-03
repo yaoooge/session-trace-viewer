@@ -4,13 +4,14 @@ import { ChevronDown, ChevronRight, Maximize2, ZoomIn, ZoomOut } from 'lucide-vu
 import { tokenColors } from '@/format/chartColors'
 import { formatTime } from '@/format/time'
 import { timelineTickInterval, type buildDurationTimeline } from '@/model/durationTimeline'
-import type { SessionMetadata } from '@/types'
+import type { SessionMetadata, TraceStepGroup } from '@/types'
 
 const props = defineProps<{
   timeline: ReturnType<typeof buildDurationTimeline>
   visibleIds: Set<string>
   metadata: SessionMetadata
 }>()
+const emit = defineEmits<{ openStep: [group: TraceStepGroup] }>()
 
 type Row = ReturnType<typeof buildDurationTimeline>['rows'][number]
 type TimedRow = Row & { span: NonNullable<Row['span']> }
@@ -192,6 +193,11 @@ function hideTooltip() {
   tooltipTarget.value = undefined
 }
 
+function openStep(row: Row) {
+  hideTooltip()
+  emit('openStep', row.group)
+}
+
 function toggleTask(id: string) {
   hideTooltip()
   if (expandedTasks.value.has(id)) expandedTasks.value.delete(id)
@@ -301,12 +307,13 @@ watch(rows, hideTooltip)
                       :class="{ failed: row.failed, point: row.span.startMs === row.span.endMs }"
                       :style="barStyle(row.span)"
                       :aria-label="`${rowLabel(row)} · ${row.group.title.slice(0, 120)}`"
+                      aria-haspopup="dialog"
                       :aria-describedby="hovered === row ? tooltipId : undefined"
                       @mouseenter="showTooltip(row, $event)"
                       @mouseleave="hideTooltip"
                       @focus="showTooltip(row, $event)"
                       @blur="hideTooltip"
-                      @click="showTooltip(row, $event)"
+                      @click="openStep(row)"
                     ><span /></button>
                   </div>
                 </div>
@@ -421,7 +428,7 @@ watch(rows, hideTooltip)
 .task-bar:focus-visible .task-bar-label::after { content: ''; position: absolute; inset: 4px; border-radius: 4px; outline: 2px solid var(--brand); outline-offset: 2px; pointer-events: none; }
 .panning .plot-row { cursor: grabbing; }
 .duration-viewport.panning { user-select: none; }
-.step-bar { position: absolute; inset-block: 0; min-width: 2px; padding: 0; border: 0; background: transparent; display: flex; align-items: center; cursor: crosshair; }
+.step-bar { position: absolute; inset-block: 0; min-width: 2px; padding: 0; border: 0; background: transparent; display: flex; align-items: center; cursor: pointer; }
 .step-bar::before { content: ''; position: absolute; inset: 0; left: 50%; translate: -50% 0; width: max(100%, 8px); }
 .step-bar span { width: 100%; min-width: 2px; height: 8px; border-radius: 2px; background: var(--timeline-step); }
 .step-bar.point span { width: 4px; }

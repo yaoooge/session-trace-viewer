@@ -1,18 +1,17 @@
 <script setup lang="ts">
-import { CalendarClock, Check, ChevronDown, Clock3, Coins, Wrench } from 'lucide-vue-next'
+import { CalendarClock, Check, Clock3, Coins, PanelRightOpen, Wrench } from 'lucide-vue-next'
 import type { TraceStepGroup } from '@/types'
 import { formatDateTime, formatTime } from '@/format/time'
 
 defineProps<{
   group: TraceStepGroup
-  collapsed: boolean
   visibleCount: number
   selectable?: boolean
   selected?: boolean
 }>()
 
 defineEmits<{
-  toggle: [group: TraceStepGroup]
+  open: []
   select: [group: TraceStepGroup]
 }>()
 
@@ -30,11 +29,11 @@ function number(value?: number) {
 </script>
 
 <template>
-  <section :id="group.id" class="step-group" :class="{ collapsed, selected }">
+  <section :id="group.id" class="step-group" :class="{ selected }">
     <div class="step-group-header">
-      <button class="step-group-chevron" :aria-expanded="!collapsed" title="折叠/展开 STEP" @click="$emit('toggle', group)"><ChevronDown :size="15" /></button>
       <button
         v-if="selectable"
+        type="button"
         class="step-group-select"
         :class="{ selected }"
         :aria-pressed="selected"
@@ -42,8 +41,8 @@ function number(value?: number) {
         @click="$emit('select', group)"
       ><Check v-if="selected" :size="13" /></button>
       <span v-else class="step-group-select-placeholder" />
-      <button class="step-group-main" :aria-expanded="!collapsed" @click="$emit('toggle', group)">
-        <span class="step-group-number">{{ group.id.startsWith('context') ? 'CTX' : `STEP ${String(group.index).padStart(2, '0')}` }}</span>
+      <button type="button" class="step-group-main" aria-haspopup="dialog" @click="$emit('open')">
+        <span class="step-group-number"><PanelRightOpen :size="13" aria-hidden="true" />{{ group.id.startsWith('context') ? 'CTX' : `STEP ${String(group.index).padStart(2, '0')}` }}</span>
         <span class="step-group-title">
           <strong>{{ group.title }}</strong>
           <small>{{ visibleCount === group.steps.length ? `${group.steps.length} PART` : `${visibleCount} / ${group.steps.length} PART` }}</small>
@@ -56,6 +55,5 @@ function number(value?: number) {
         </span>
       </button>
     </div>
-    <div v-show="!collapsed" class="step-group-content"><slot /></div>
   </section>
 </template>
