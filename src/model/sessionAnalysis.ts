@@ -36,10 +36,22 @@ export interface DiagnosticChain {
 const reads = new Set(['read', 'read_file', 'readfile'])
 const edits = new Set(['edit', 'write', 'edit_file', 'write_file', 'replace', 'apply_patch', 'multiedit'])
 const commands = new Set(['bash', 'execute', 'shell', 'terminal', 'exec_command', 'run_command', 'powershell'])
+const searches = new Set(['grep', 'glob', 'rg', 'list', 'list_files', 'search', 'search_files', 'find_files'])
+const coordination = new Set(['todo', 'todowrite', 'todoread', 'update_plan', 'task', 'question', 'spawn_agent', 'wait_agent', 'send_message'])
 const successful = /^(completed|success|succeeded|done|ok)$/i
 const absolute = /^(?:\/|[a-z]:[\\/])/i
 const simpleInspection = /^\s*(?:(?:pwd|ls|cat|head|tail|wc|stat|which)\b|git\s+(?:diff|status|log|show)\b)/
 const testOrBuild = /^\s*(?:(?:pytest|vitest|jest)\b|(?:npm|pnpm|yarn|bun|go|cargo)\b.*\b(?:test|check|build)\b)/
+
+export function toolPurpose(part: TraceStep) {
+  const tool = toolKey(part) ?? ''
+  if (reads.has(tool) || searches.has(tool)) return 'read'
+  if (edits.has(tool)) return 'edit'
+  if (coordination.has(tool)) return 'coordination'
+  const input = asRecord(part.rawInput)
+  if (commands.has(tool) || asString(input?.command) || asString(input?.cmd)) return 'command'
+  return 'other'
+}
 
 function pathKey(path: string, directory?: string): string | undefined {
   const value = path.replaceAll('\\', '/')

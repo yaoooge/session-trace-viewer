@@ -1,21 +1,32 @@
 import { parseSession } from '@/parser/sessionParser'
-import { countTraceSteps } from '@/model/stepGroups'
+import { buildDurationTimeline } from '@/model/durationTimeline'
+import { analyzeSession, toolPurpose } from '@/model/sessionAnalysis'
+import { buildStepTokenPoints, splitReportedTokenUsage } from '@/model/stepTokenUsage'
+import { groupTraceSteps, isExecutionStepGroup } from '@/model/stepGroups'
 import { isFailedStep, toolKey } from '@/model/traceSteps'
 import type { SessionTrace, StoredSession } from '@/types'
 
-export const comparisonMetrics = {
-  duration: '耗时',
-  tokens: '总 Token',
-  steps: 'STEP',
-  calls: '工具调用',
-  failures: '工具异常',
-} as const
-
-export type ComparisonMetric = keyof typeof comparisonMetrics
 export type ToolMetric = 'calls' | 'failures'
 
+const tokenParts = [['新输入', 'blue'], ['缓存写', 'slate'], ['输出', 'mint'], ['推理', 'step']] as const
+const executionPart = ['STEP 执行', 'step'] as const
+export const comparisonModes = {
+  execution: { label: 'STEP 执行', totalLabel: 'STEP 执行', unit: '时间', parts: [executionPart] },
+  wall: { label: '总耗时拆分', totalLabel: '总耗时', unit: '时间', parts: [executionPart, ['用户等待', 'wait'], ['其他间隔', 'slate'], ['未拆分耗时', 'neutral']] },
+  fresh: { label: '扣除缓存读', totalLabel: 'Token · 扣除缓存读', unit: 'Token', parts: [...tokenParts, ['未拆分用量', 'neutral']] },
+  reported: { label: '上报总量', totalLabel: 'Token · 上报总量', unit: 'Token', parts: [...tokenParts, ['缓存读', 'wait'], ['未拆分用量', 'neutral']] },
+  steps: { label: 'STEP 构成', totalLabel: 'STEP', unit: '个', parts: [['含工具', 'blue'], ['无工具', 'step']] },
+  parts: { label: 'PART 类型', totalLabel: 'PART', unit: '个', parts: [['工具', 'blue'], ['推理', 'step'], ['文本与消息', 'mint'], ['其他记录', 'slate']] },
+  calls: { label: '按类型', totalLabel: '工具调用', unit: '次', parts: [['命令执行', 'blue'], ['查找读取', 'mint'], ['文件修改', 'step'], ['任务协调', 'wait'], ['其他', 'slate']] },
+  repeats: { label: '重复动作', totalLabel: '读文件与命令', unit: '次', parts: [['首次出现', 'slate'], ['重复读文件', 'mint'], ['重复命令', 'step']] },
+  events: { label: '事件类型', totalLabel: '诊断事件', unit: '条事件', parts: [['失败', 'red'], ['阶段失败', 'wait'], ['超时', 'step'], ['中止', 'blue'], ['部分成功', 'mint'], ['待确认', 'slate']] },
+  recovery: { label: '恢复状态', totalLabel: '关联链', unit: '条关联链', parts: [['已恢复', 'mint'], ['未观测到恢复', 'red'], ['待确认', 'slate']] },
+} as const
+
+export type ComparisonMode = keyof typeof comparisonModes
+
 interface MetricValue {
-  value: number
+  parts: number[]
   source: string
 }
 
@@ -26,8 +37,11 @@ interface ToolCounts {
 
 export interface ComparisonSession {
   session: StoredSession
-  values: Partial<Record<ComparisonMetric, MetricValue>>
+  values: Partial<Record<ComparisonMode, MetricValue>>
   tools?: Map<string | null, ToolCounts>
+  tokenCoverage?: { reported: number; comparable: number; steps: number }
+  repeatDetails?: { retry: number; seen: number }
+  toolCount?: number
   startedAtMs?: number
   model?: string
   error?: string
@@ -40,13 +54,13 @@ const durationSources = {
   reported: '上报耗时',
 } as const
 
-function durationValue(metadata: SessionTrace['metadata']): MetricValue | undefined {
+function wallDuration(metadata: SessionTrace['metadata']): MetricValue | undefined {
   const { durationMs, durationSource, reportedAssistantDurationMs } = metadata
   if (durationMs !== undefined && durationSource !== 'missing') {
-    return { value: durationMs, source: durationSources[durationSource] }
+    return { parts: [0, 0, 0, durationMs], source: durationSources[durationSource] }
   }
   if (reportedAssistantDurationMs !== undefined) {
-    return { value: reportedAssistantDurationMs, source: 'Assistant 响应累计' }
+    return { parts: [0, 0, 0, reportedAssistantDurationMs], source: 'Assistant 响应累计' }
   }
 }
 
@@ -65,71 +79,128 @@ function collectTools(steps: SessionTrace['steps']): Map<string | null, ToolCoun
 
 export function summarizeSession(session: StoredSession): ComparisonSession {
   try {
-    const { metadata, steps, tokens, format, warnings } = parseSession(session.content, session.fileName)
-    const tools = steps.length ? collectTools(steps) : undefined
-    const values: ComparisonSession['values'] = { duration: durationValue(metadata) }
-    if (tokens.source === 'reported' && tokens.total !== undefined) {
-      values.tokens = { value: tokens.total, source: '原始记录上报的总 Token' }
+    const trace = parseSession(session.content, session.fileName)
+    const { metadata, steps, tokens, format, warnings } = trace
+    const groups = groupTraceSteps(steps)
+    const execution = groups.filter(isExecutionStepGroup)
+    const { breakdown } = buildDurationTimeline(groups, [], metadata)
+    const values: ComparisonSession['values'] = { wall: wallDuration(metadata) }
+    if (breakdown) {
+      const { executionMs, waitingMs, replyWaitingMs, otherMs } = breakdown
+      values.execution = { parts: [executionMs], source: '已记录的 STEP 执行' }
+      values.wall = { parts: [executionMs, waitingMs + replyWaitingMs, otherMs, 0], source: durationSources['wall-clock'] }
     }
+
+    const reported = [0, 0, 0, 0, 0, 0]
+    const fresh = [0, 0, 0, 0, 0]
+    const tokenCoverage = { reported: 0, comparable: 0, steps: execution.length }
+    for (const { usage } of buildStepTokenPoints(groups)) {
+      const split = splitReportedTokenUsage(usage)
+      if (!split) continue
+      tokenCoverage.reported++
+      const { parts, total, withoutCacheRead } = split
+      if (parts) {
+        const amounts = [parts.input, parts.cacheWrite, parts.output, parts.reasoning]
+        amounts.forEach((amount, index) => { reported[index] += amount })
+        reported[4] += parts.cacheRead
+      } else {
+        reported[5] += total
+      }
+      if (withoutCacheRead === undefined) continue
+      tokenCoverage.comparable++
+      if (parts) {
+        fresh[0] += parts.input
+        fresh[1] += parts.cacheWrite
+        fresh[2] += parts.output
+        fresh[3] += parts.reasoning
+      } else {
+        fresh[4] += withoutCacheRead
+      }
+    }
+    const sessionTotal = tokens.source === 'reported' && tokens.total !== undefined && tokens.total >= 0 ? tokens.total : undefined
+    if (tokenCoverage.reported && (sessionTotal === undefined || sessionTotal === totalParts(reported))) {
+      values.reported = { parts: reported, source: '逐 STEP 上报总量' }
+    } else if (sessionTotal !== undefined) {
+      values.reported = { parts: [0, 0, 0, 0, 0, sessionTotal], source: '会话上报总量' }
+    }
+    // Keep the observed STEP population consistent between Token modes wherever possible.
+    if (tokenCoverage.comparable && tokenCoverage.comparable === tokenCoverage.reported) {
+      values.fresh = { parts: fresh, source: '逐 STEP 上报总量扣除缓存读' }
+    }
+
+    const tools = steps.length ? collectTools(steps) : undefined
+    let repeatDetails: ComparisonSession['repeatDetails']
+    let toolCount: number | undefined
     if (tools) {
-      const counts = [...tools.values()]
       const stepSource = steps.some((step) => step.type === 'step-start' || step.type === 'step-finish')
         ? '执行步骤组'
         : format === 'harmonybot-markdown' ? 'HarmonyBot 原始步骤数' : 'JSON 原始步骤数'
-      values.steps = { value: countTraceSteps(steps), source: stepSource }
-      values.calls = { value: counts.reduce((total, entry) => total + entry.calls, 0), source: '已记录的工具调用' }
-      values.failures = { value: counts.reduce((total, entry) => total + entry.failures, 0), source: '已记录的失败、错误或拒绝' }
+      const withTool = execution.filter((group) => group.toolCount > 0).length
+      values.steps = { parts: [withTool, execution.length - withTool], source: stepSource }
+      const parts = { tool: 0, reasoning: 0, message: 0, other: 0 }
+      for (const group of execution) {
+        for (const { type } of group.steps) {
+          if (type === 'tool') parts.tool++
+          else if (type === 'reasoning' || type === 'thought') parts.reasoning++
+          else if (type === 'text' || type === 'message' || type === 'user' || type === 'assistant') parts.message++
+          else parts.other++
+        }
+      }
+      values.parts = { parts: Object.values(parts), source: stepSource }
+
+      const purposes = { command: 0, read: 0, edit: 0, coordination: 0, other: 0 }
+      for (const part of steps) if (part.type === 'tool') purposes[toolPurpose(part)]++
+      values.calls = { parts: Object.values(purposes), source: '已记录的工具调用' }
+
+      const { counts: { read, command }, repeatReasons, chains, coverage } = analyzeSession(trace, groups)
+      toolCount = coverage
+      const recognized = read.recognized + command.recognized
+      const seen = read.seen + command.seen
+      if (recognized || !seen) {
+        values.repeats = { parts: [recognized - read.repeated - command.repeated, read.repeated, command.repeated], source: '可识别的读文件与命令' }
+      }
+      repeatDetails = { retry: repeatReasons.retry, seen }
+
+      const events = { failure: 0, phase: 0, timeout: 0, abort: 0, partial: 0, unknown: 0 }
+      const recovery = { recovered: 0, pending: 0, unknown: 0 }
+      for (const chain of chains) {
+        recovery[chain.state]++
+        for (const { kind } of chain.attempts) if (kind) events[kind]++
+      }
+      values.events = { parts: Object.values(events), source: '已记录的诊断事件' }
+      values.recovery = { parts: Object.values(recovery), source: '已识别的诊断关联链' }
     }
     const { model, provider, startedAtMs } = metadata
-    return { session, values, tools, startedAtMs, model: model && [provider, model].filter(Boolean).join('/'), error: steps.length ? undefined : warnings[0] }
+    return { session, values, tools, tokenCoverage, repeatDetails, toolCount, startedAtMs, model: model && [provider, model].filter(Boolean).join('/'), error: steps.length ? undefined : warnings[0] }
   } catch (cause) {
     return { session, values: {}, error: cause instanceof Error ? cause.message : String(cause) }
   }
 }
 
-export function compareMetric(sessions: ComparisonSession[], metric: ComparisonMetric, baselineId?: string) {
-  const baseline = sessions.find(({ session }) => session.id === baselineId)?.values[metric]
-  const groups = new Map<string | undefined, Array<{
-    entry: ComparisonSession
-    value?: number
-    delta?: number
-    relative?: number
-    isBaseline: boolean
-  }>>()
-  for (const entry of sessions) {
-    const measure = entry.values[metric]
-    const source = measure?.source
-    const rows = groups.get(source) ?? []
-    const isBaseline = entry.session.id === baselineId
-    const delta = !isBaseline && measure && baseline && baseline.source === source ? measure.value - baseline.value : undefined
-    const relative = delta !== undefined && baseline && baseline.value !== 0 ? delta / baseline.value : undefined
-    rows.push({ entry, value: measure?.value, delta, relative, isBaseline })
-    groups.set(source, rows)
-  }
-  return [...groups.entries()].map(([source, rows]) => ({
-    source,
-    rows,
-    max: rows.reduce((max, { value }) => Math.max(max, value ?? 0), 0),
-  }))
+function totalParts(parts: number[]) {
+  return parts.reduce((sum, value) => sum + value, 0)
 }
 
-export function buildComparisonChart(sessions: ComparisonSession[], baselineId?: string) {
-  return (Object.keys(comparisonMetrics) as ComparisonMetric[]).map((metric) => {
-    const groups = compareMetric(sessions, metric, baselineId)
-    const available = groups.filter((group) => group.source !== undefined)
-    const plotted = available.find(({ rows }) => rows.some(({ isBaseline }) => isBaseline))
-      ?? available.reduce<(typeof available)[number] | undefined>((largest, group) =>
-        !largest || group.rows.length > largest.rows.length ? group : largest, undefined)
-    const byId = new Map(groups.flatMap(({ source, rows }) => rows.map((row) => [row.entry.session.id, { ...row, source }] as const)))
-    const rows = sessions.map(({ session }) => {
-      const row = byId.get(session.id)!
-      const percent = plotted && row.source === plotted.source && row.value !== undefined
-        ? plotted.max > 0 ? (row.value / plotted.max) * 100 : 0
-        : null
-      return { ...row, percent }
-    })
-    return { metric, label: comparisonMetrics[metric], rows }
+export function compareMetric(sessions: ComparisonSession[], mode: ComparisonMode, baselineId?: string) {
+  const baseline = sessions.find(({ session }) => session.id === baselineId)?.values[mode]
+  const sources = new Map<string, number>()
+  for (const { values } of sessions) {
+    const source = values[mode]?.source
+    if (source) sources.set(source, (sources.get(source) ?? 0) + 1)
+  }
+  const plotSource = baseline?.source ?? [...sources].sort((a, b) => b[1] - a[1])[0]?.[0]
+  const rows = sessions.map((entry) => {
+    const measure = entry.values[mode]
+    const isBaseline = entry.session.id === baselineId
+    const value = measure && totalParts(measure.parts)
+    const delta = !isBaseline && measure && baseline && measure.source === baseline.source
+      ? totalParts(measure.parts) - totalParts(baseline.parts)
+      : undefined
+    const plotted = !!measure && measure.source === plotSource
+    return { entry, measure, value, delta, isBaseline, plotted }
   })
+  const max = rows.reduce((largest, row) => row.plotted ? Math.max(largest, row.value ?? 0) : largest, 0)
+  return { rows, max }
 }
 
 export function compareTools(sessions: ComparisonSession[], metric: ToolMetric, baselineId?: string) {

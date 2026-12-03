@@ -17,6 +17,35 @@ export interface StepTokenMarker {
   type: 'compaction' | 'timeout'
 }
 
+export function splitReportedTokenUsage(usage?: TokenUsage) {
+  if (usage?.source !== 'reported') return
+  const { total, input, output, cacheRead, cacheWrite, reasoning = 0 } = usage
+  if (total === undefined || total < 0) return
+  const unsplit = {
+    total,
+    withoutCacheRead: cacheRead === 0 ? total : undefined,
+    parts: undefined,
+  }
+  if (input === undefined || output === undefined || cacheRead === undefined
+    || [input, output, cacheRead, cacheWrite ?? 0, reasoning].some((value) => value < 0)) return unsplit
+
+  const write = cacheWrite ?? 0
+  const cache = cacheRead + write
+  // Check both conventions for input cache and output reasoning against each request total.
+  const matches: Array<{ input: number; cacheWrite: number; output: number; reasoning: number; cacheRead: number }> = []
+  for (const uncachedInput of new Set([input, input - cache])) {
+    for (const plainOutput of new Set([output, output - reasoning])) {
+      if (uncachedInput >= 0 && plainOutput >= 0 && uncachedInput + cache + plainOutput + reasoning === total) {
+        matches.push({ input: uncachedInput, cacheWrite: write, output: plainOutput, reasoning, cacheRead })
+      }
+    }
+  }
+  const parts = matches.length === 1 ? matches[0] : undefined
+  // Even when the components are ambiguous, all reconciled conventions include cache reads.
+  const withoutCacheRead = matches.length || cacheRead === 0 ? total - cacheRead : undefined
+  return { total, withoutCacheRead, parts }
+}
+
 export function contextCompactions(groups: TraceStepGroup[]): StepTokenMarker[] {
   let compacted = false
   const markers: StepTokenMarker[] = []

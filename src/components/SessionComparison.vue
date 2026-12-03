@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent } from 'vue'
-import { ChartNoAxesColumnIncreasing, CircleMinus, FolderOpen, Pencil, Plus, Wrench } from 'lucide-vue-next'
+import { computed, ref } from 'vue'
+import { ChartNoAxesColumnIncreasing, CircleMinus, FolderOpen, Info, Pencil, Plus, Wrench, X } from 'lucide-vue-next'
 import { comparisonColor } from '@/format/chartColors'
-import { compareTools, comparisonMetrics, type ComparisonSession, type ToolMetric } from '@/model/sessionComparison'
+import { compareTools, type ComparisonSession, type ToolMetric } from '@/model/sessionComparison'
+import SessionComparisonChart from '@/components/SessionComparisonChart.vue'
 import type { StoredSession, StoredSessionGroup } from '@/types'
 
-const SessionComparisonChart = defineAsyncComponent(() => import('@/components/SessionComparisonChart.vue'))
 const props = defineProps<{ group: StoredSessionGroup; sessions: ComparisonSession[]; error?: string; busy: boolean; removedTitle?: string }>()
 const toolMetric = defineModel<ToolMetric>('toolMetric', { required: true })
 const tab = defineModel<'metrics' | 'tools'>('tab', { required: true })
@@ -21,6 +21,10 @@ const emit = defineEmits<{
 }>()
 
 const colors = computed(() => new Map(props.sessions.map(({ session }, index) => [session.id, comparisonColor(index)])))
+const labels = computed(() => new Map(props.sessions.map(({ session }, index) =>
+  [session.id, '会话 ' + (index < 26 ? String.fromCharCode(65 + index) : index + 1)],
+)))
+const definitions = ref<HTMLDialogElement>()
 const selected = computed(() => props.sessions.filter(({ session }) => !excludedIds.value.has(session.id)))
 const baselineId = computed(() => {
   const preferredId = props.group.baselineId
@@ -57,6 +61,7 @@ function selectAll(checked: boolean) {
         <div><h2 id="session-comparison-heading" tabindex="-1">{{ group.name }}</h2><p v-if="group.description">{{ group.description }}</p></div>
       </div>
       <div class="workspace-actions">
+        <button class="button secondary" type="button" @click="definitions?.showModal()"><Info :size="15" /> 数据口径</button>
         <button class="button secondary" type="button" :disabled="busy" @click="emit('edit')"><Pencil :size="15" /> 编辑分组</button>
         <button class="button primary" type="button" :disabled="busy" @click="emit('add')"><Plus :size="16" /> 添加会话</button>
       </div>
@@ -66,6 +71,12 @@ function selectAll(checked: boolean) {
       <header>
         <h3 id="group-members-heading">组内会话</h3>
         <span role="status">已选 {{ selected.length }} / {{ sessions.length }} 条</span>
+        <label v-if="selected.length >= 2" class="comparison-baseline">
+          <span>对比基准</span>
+          <select :value="baselineId" :disabled="busy" @change="emit('baseline', ($event.target as HTMLSelectElement).value)">
+            <option v-for="{ session } in selected" :key="session.id" :value="session.id">{{ labels.get(session.id) }} · {{ session.title }} · {{ shortId(session) }}</option>
+          </select>
+        </label>
         <label v-if="sessions.length" class="group-select-all">
           <input type="checkbox" :checked="selected.length === sessions.length" :indeterminate="selected.length > 0 && selected.length < sessions.length" @change="selectAll(($event.target as HTMLInputElement).checked)" />
           全选
@@ -77,10 +88,11 @@ function selectAll(checked: boolean) {
       </div>
       <ul v-if="sessions.length" class="group-member-list" :tabindex="sessions.length > 4 ? 0 : undefined">
         <li v-for="{ session, model } in sessions" :key="session.id" :class="{ 'group-member-baseline': session.id === baselineId, 'group-member-excluded': excludedIds.has(session.id) }">
-          <input class="group-member-check" type="checkbox" :aria-label="'对比 ' + session.title" :checked="!excludedIds.has(session.id)" @change="selectSession(session.id, ($event.target as HTMLInputElement).checked)" />
+          <input class="group-member-check" type="checkbox" :aria-label="'对比 ' + labels.get(session.id) + ' · ' + session.title" :checked="!excludedIds.has(session.id)" @change="selectSession(session.id, ($event.target as HTMLInputElement).checked)" />
           <div class="group-member-info">
             <div>
               <span class="comparison-swatch" :style="{ backgroundColor: colors.get(session.id) }" aria-hidden="true" />
+              <span class="comparison-member-label">{{ labels.get(session.id) }}</span>
               <button class="group-member-name" type="button" :title="session.title" @click="emit('openSession', session)">{{ session.title }}</button>
               <span v-if="session.id === baselineId" class="group-baseline-tag">基准</span>
             </div>
@@ -104,29 +116,13 @@ function selectAll(checked: boolean) {
         <ChartNoAxesColumnIncreasing :size="25" />
         <h3>至少勾选 2 条会话才能对比</h3>
       </div>
-      <section v-else-if="tab === 'metrics'" class="panel comparison-chart-panel" aria-labelledby="comparison-metric-heading">
-        <div class="comparison-controls">
-          <div><h3 id="comparison-metric-heading">指标概览</h3><p>100% 为各指标同口径最大值</p></div>
-          <label class="comparison-baseline">
-            <span>对比基准</span>
-            <select :value="baselineId" :disabled="busy" @change="emit('baseline', ($event.target as HTMLSelectElement).value)">
-              <option v-for="{ session } in selected" :key="session.id" :value="session.id">{{ session.title }} · {{ shortId(session) }}</option>
-            </select>
-          </label>
-        </div>
-        <SessionComparisonChart :sessions="selected" :baseline-id="baselineId" :colors="colors" @open-timeline="emit('openTimeline', $event)" />
+      <section v-show="selected.length >= 2 && tab === 'metrics'" class="comparison-chart-panel" aria-label="指标对比">
+        <SessionComparisonChart :sessions="selected" :baseline-id="baselineId" :labels="labels" />
       </section>
 
-      <section v-else class="panel comparison-tool-section" aria-labelledby="comparison-tools-heading">
+      <section v-if="selected.length >= 2 && tab === 'tools'" class="panel comparison-tool-section" aria-labelledby="comparison-tools-heading">
         <div class="comparison-tools-heading">
           <h3 id="comparison-tools-heading">工具调用差异</h3>
-          <div class="workspace-actions">
-          <label class="comparison-baseline">
-            <span>对比基准</span>
-            <select :value="baselineId" :disabled="busy" @change="emit('baseline', ($event.target as HTMLSelectElement).value)">
-              <option v-for="{ session } in selected" :key="session.id" :value="session.id">{{ session.title }} · {{ shortId(session) }}</option>
-            </select>
-          </label>
           <label v-if="tools.length" class="comparison-baseline">
             <span>按差异排序</span>
             <select v-model="toolMetric">
@@ -134,7 +130,6 @@ function selectAll(checked: boolean) {
               <option value="failures">工具异常</option>
             </select>
           </label>
-          </div>
         </div>
         <div v-if="tools.length" class="comparison-table-scroll" tabindex="0" role="region" aria-label="工具差异表">
           <table class="comparison-table" :style="{ minWidth: `${120 + selected.length * 155}px` }">
@@ -143,7 +138,7 @@ function selectAll(checked: boolean) {
                 <th scope="col">工具</th>
                 <th v-for="{ session } in selected" :key="session.id" scope="col" :title="session.id">
                   <span class="comparison-swatch" :style="{ backgroundColor: colors.get(session.id) }" aria-hidden="true" />
-                  <span>{{ session.title }}</span>
+                  <span>{{ labels.get(session.id) }} · {{ session.title }}</span>
                   <small>{{ shortId(session) }}<template v-if="session.id === baselineId"> · 基准</template></small>
                 </th>
               </tr>
@@ -157,7 +152,7 @@ function selectAll(checked: boolean) {
                       <button
                         type="button"
                         :disabled="counts[kind] === 0"
-                        :title="`查看 ${session.title} 的${tool.name ?? '未命名工具'}${comparisonMetrics[kind]}`"
+                        :title="`查看 ${session.title} 的${tool.name ?? '未命名工具'}${kind === 'calls' ? '调用' : '异常'}`"
                         @click="emit('openTimeline', session, tool.name, kind === 'failures')"
                       >{{ numbers.format(counts[kind]) }} {{ kind === 'calls' ? '次' : '异常' }}</button>
                       <small v-if="delta?.[kind]" :aria-label="`较基准 ${signs.format(delta[kind])}`">{{ signs.format(delta[kind]) }}</small>
@@ -172,5 +167,21 @@ function selectAll(checked: boolean) {
         <p v-else class="comparison-empty">无工具调用记录。</p>
       </section>
     </template>
+    <dialog ref="definitions" class="workspace-modal comparison-dialog" aria-labelledby="comparison-definitions-heading">
+      <header class="drawer-heading">
+        <h2 id="comparison-definitions-heading">数据口径</h2>
+        <button type="button" class="table-icon" title="关闭" aria-label="关闭" autofocus @click="definitions?.close()"><X :size="16" /></button>
+      </header>
+      <div class="drawer-body">
+        <dl class="comparison-definitions">
+          <dt>耗时</dt><dd>墙钟耗时由 STEP 执行、可识别的用户等待和其他间隔组成。STEP 执行扣除重叠的确认等待。</dd>
+          <dt>Token</dt><dd>按 STEP 核对输入、缓存和生成分项。未拆分用量保留已上报的数量。扣除缓存读需要能核实缓存读所占的用量。</dd>
+          <dt>STEP 与 PART</dt><dd>STEP 按是否调用工具分类。PART 统计 STEP 内的记录类型，包含起止标记。</dd>
+          <dt>工具调用</dt><dd>工具按用途归类。重复动作率以可识别的文件读取和命令调用为分母。</dd>
+          <dt>诊断事件与恢复</dt><dd>事件类型按单次记录计数。恢复状态按能关联到一起的尝试计数。</dd>
+          <dt>基准差</dt><dd>柱长使用面板内的共同刻度。统计来源不同的数值保留在明细中。</dd>
+        </dl>
+      </div>
+    </dialog>
   </section>
 </template>
