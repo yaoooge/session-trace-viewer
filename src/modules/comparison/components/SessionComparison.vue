@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { ChartNoAxesColumnIncreasing, CircleMinus, FolderOpen, Info, Pencil, Plus, Wrench, X } from 'lucide-vue-next'
+import { computed, ref, watch } from 'vue'
+import { ChartNoAxesColumnIncreasing, CircleMinus, FolderOpen, Info, Pencil, Plus, Sparkles, Wrench, X } from 'lucide-vue-next'
+import type { AiProvider } from '@/platform/aiProtocol'
 import { comparisonColor } from '@/shared/theme/chartColors'
+import type { AiStepEvidence } from '../aiInput'
 import { compareTools, type ComparisonSession, type ComparisonSource, type ToolMetric } from '../sessionComparison'
+import AiComparison from './AiComparison.vue'
 import SessionComparisonChart from './SessionComparisonChart.vue'
 interface ComparisonGroup {
   name: string
@@ -10,9 +13,9 @@ interface ComparisonGroup {
   baselineId?: string
 }
 
-const props = defineProps<{ group: ComparisonGroup; sessions: ComparisonSession[]; error?: string; busy: boolean; removedTitle?: string }>()
+const props = defineProps<{ group: ComparisonGroup; sessions: ComparisonSession[]; error?: string; busy: boolean; removedTitle?: string; aiProvider?: AiProvider }>()
 const toolMetric = defineModel<ToolMetric>('toolMetric', { required: true })
-const tab = defineModel<'metrics' | 'tools'>('tab', { required: true })
+const tab = defineModel<'metrics' | 'tools' | 'ai'>('tab', { required: true })
 const excludedIds = defineModel<Set<string>>('excludedIds', { required: true })
 const emit = defineEmits<{
   add: []
@@ -22,7 +25,12 @@ const emit = defineEmits<{
   baseline: [id: string]
   openSession: [sessionId: string]
   openTimeline: [sessionId: string, tool?: string | null, failedOnly?: boolean]
+  aiSettings: []
+  aiStep: [evidence: AiStepEvidence, opener: HTMLElement]
 }>()
+
+const aiVisited = ref(false)
+watch(tab, (view) => { if (view === 'ai') aiVisited.value = true }, { immediate: true })
 
 const colors = computed(() => new Map(props.sessions.map(({ session }, index) => [session.id, comparisonColor(index)])))
 const labels = computed(() => new Map(props.sessions.map(({ session }, index) =>
@@ -115,8 +123,9 @@ function selectAll(checked: boolean) {
       <nav class="process-tabs group-comparison-tabs" aria-label="对比视图">
         <button type="button" :aria-current="tab === 'metrics' ? 'page' : undefined" @click="tab = 'metrics'"><ChartNoAxesColumnIncreasing :size="15" /> 指标对比</button>
         <button type="button" :aria-current="tab === 'tools' ? 'page' : undefined" @click="tab = 'tools'"><Wrench :size="15" /> 工具差异</button>
+        <button type="button" :aria-current="tab === 'ai' ? 'page' : undefined" @click="tab = 'ai'"><Sparkles :size="15" /> AI 分析</button>
       </nav>
-      <div v-if="selected.length < 2" class="panel empty-state group-empty" role="status">
+      <div v-if="selected.length < 2 && tab !== 'ai'" class="panel empty-state group-empty" role="status">
         <ChartNoAxesColumnIncreasing :size="25" />
         <h3>至少勾选 2 条会话才能对比</h3>
       </div>
@@ -170,6 +179,7 @@ function selectAll(checked: boolean) {
         </div>
         <p v-else class="comparison-empty">无工具调用记录。</p>
       </section>
+      <AiComparison v-if="aiVisited" v-show="tab === 'ai'" :sessions="selected" :baseline-id="baselineId" :labels="labels" :provider="aiProvider" @settings="emit('aiSettings')" @step="(evidence, opener) => emit('aiStep', evidence, opener)" />
     </template>
     <dialog ref="definitions" class="workspace-modal comparison-dialog" aria-labelledby="comparison-definitions-heading">
       <header class="drawer-heading">

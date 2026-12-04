@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowRef } from 'vue'
-import { ChartNoAxesColumnIncreasing, ChevronRight, History, PanelsTopLeft, Workflow } from 'lucide-vue-next'
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
+import { ChartNoAxesColumnIncreasing, ChevronRight, History, PanelsTopLeft, Settings2, Workflow } from 'lucide-vue-next'
 import type { SessionTrace } from '@/domain/trace/types'
 import { ImportDrawer, SessionGroupDialog, SessionGroups, SessionHistory, useSessionLibrary, type StoredSession } from '@/modules/library'
-import { SessionComparison, useSessionComparison } from '@/modules/comparison'
-import { SessionTracePage, type TimelineFilter } from '@/modules/trace'
+import { AiProviderDialog, SessionComparison, useSessionComparison, type AiStepEvidence } from '@/modules/comparison'
+import { SessionTracePage, TraceDetailPanel, type TimelineFilter } from '@/modules/trace'
+import { getAiProvider } from '@/platform/aiComparisonClient'
+import type { AiProvider } from '@/platform/aiProtocol'
 
 const section = ref<'history' | 'groups'>('history')
 const activeGroupId = ref<string>()
@@ -13,6 +15,37 @@ const trace = shallowRef<SessionTrace>()
 const traceVisit = ref(0)
 const tracePage = ref<InstanceType<typeof SessionTracePage>>()
 const initialTimeline = shallowRef<TimelineFilter>()
+const aiProvider = shallowRef<AiProvider>()
+const openAiSettingsOnLoad = new URLSearchParams(window.location.search).get('ai-settings') === '1'
+const aiSettingsOpen = ref(false)
+const aiStep = shallowRef<AiStepEvidence>()
+let aiStepOpener: HTMLElement | undefined
+const aiProviderStorageKey = 'trace-viewer-ai-provider'
+
+onMounted(async () => {
+  const id = localStorage.getItem(aiProviderStorageKey) ?? sessionStorage.getItem(aiProviderStorageKey)
+  if (id) {
+    const restored = await getAiProvider(id).catch(() => undefined)
+    if (!aiProvider.value) {
+      if (restored) aiProvider.value = restored
+      else if (localStorage.getItem(aiProviderStorageKey) === id) localStorage.removeItem(aiProviderStorageKey)
+      sessionStorage.removeItem(aiProviderStorageKey)
+    }
+  }
+  if (openAiSettingsOnLoad) aiSettingsOpen.value = true
+})
+watch(aiProvider, (provider) => { if (provider) localStorage.setItem(aiProviderStorageKey, provider.id) })
+
+function openAiStep(evidence: AiStepEvidence, opener: HTMLElement) {
+  aiStepOpener = opener
+  aiStep.value = evidence
+}
+
+function closeAiStep() {
+  aiStep.value = undefined
+  aiStepOpener?.focus({ preventScroll: true })
+  aiStepOpener = undefined
+}
 
 const {
   activeGroup, groups, groupsLoading, groupListError, storedSessions, sessionsById, historyLoading,
@@ -120,6 +153,7 @@ function exportActiveSession() {
         <strong v-else aria-current="page">{{ section === 'groups' ? '分组对比' : '历史会话' }}</strong>
       </nav>
       <div class="header-actions">
+        <button class="button secondary ai-global-settings" type="button" @click="aiSettingsOpen = true"><Settings2 :size="15" /> 模型设置</button>
         <span class="local-badge"><i /> 本地</span>
       </div>
     </header>
@@ -163,6 +197,7 @@ function exportActiveSession() {
       :sessions="comparisonSessions"
       :error="error"
       :busy="groupBusy"
+      :ai-provider="aiProvider"
       :removed-title="removedMember?.groupId === activeGroup.id ? removedMember.session.title : undefined"
       @add="openImport(activeGroup.id)"
       @edit="openGroupDialog('edit')"
@@ -171,6 +206,8 @@ function exportActiveSession() {
       @baseline="setBaseline"
       @open-session="openComparedSession"
       @open-timeline="openComparedTimeline"
+      @ai-settings="aiSettingsOpen = true"
+      @ai-step="openAiStep"
     />
 
     <SessionTracePage
@@ -188,6 +225,9 @@ function exportActiveSession() {
       @import="openImport()"
     />
     </main>
+
+    <AiProviderDialog v-model:open="aiSettingsOpen" v-model:provider="aiProvider" />
+    <TraceDetailPanel :selection="aiStep" @close="closeAiStep" />
 
     <ImportDrawer v-model="importOpen" :group="importGroup" :sessions="storedSessions" :file-busy="loading" :database-busy="sessionIdLoading" :history-busy="groupBusy" :file-error="error" :database-error="sessionIdError" :history-error="groupImportError" :imported-paths="importedPaths" @file="loadFile" @session-id="loadSessionId" @add-sessions="addGroupMembers" />
     <SessionGroupDialog

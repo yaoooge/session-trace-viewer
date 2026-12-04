@@ -84,6 +84,29 @@ describe('session source', () => {
     expect(() => listDatabaseSessions(join(directory, 'missing.db'))).toThrow(SessionDatabaseError)
   })
 
+  it('pages recent and searched sessions through tied and missing timestamps', () => {
+    const databaseFile = join(temporaryDirectory(), 'pagination.db')
+    createDatabase(databaseFile, `
+      WITH RECURSIVE ids(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM ids WHERE value < 65)
+      INSERT INTO session
+      SELECT printf('ses_%03d', value), CASE WHEN value <= 62 THEN 'Matched history' ELSE 'Other' END,
+        null, 10, CASE WHEN value <= 35 THEN 20 ELSE null END FROM ids;
+    `)
+
+    for (const [query, end] of [['', 65], ['matched', 62]] as const) {
+      const first = listDatabaseSessions(databaseFile, query)
+      expect(first.sessions).toHaveLength(30)
+      expect(first.nextCursor).toEqual({ id: 'ses_030', updatedAt: 20 })
+      const second = listDatabaseSessions(databaseFile, query, first.nextCursor)
+      expect(second.nextCursor).toEqual({ id: 'ses_060', updatedAt: null })
+      const last = listDatabaseSessions(databaseFile, query, second.nextCursor)
+      expect(last.nextCursor).toBeUndefined()
+      expect(last.hasMore).toBe(false)
+      const ids = [...first.sessions, ...second.sessions, ...last.sessions].map(({ id }) => id)
+      expect(ids).toEqual(Array.from({ length: end }, (_, index) => `ses_${String(index + 1).padStart(3, '0')}`))
+    }
+  })
+
   it('falls back to SQLite when the OpenCode export contains metadata but no messages', async () => {
     const directory = temporaryDirectory()
     const dataDirectory = join(directory, 'opencode')

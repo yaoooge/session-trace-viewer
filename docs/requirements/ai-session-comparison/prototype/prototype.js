@@ -97,7 +97,7 @@ function formatValue(value, unit, signed = false) {
   if (unit === 'ms') {
     const seconds = Math.round(magnitude / 1000)
     const minutes = Math.floor(seconds / 60)
-    return `${sign}${minutes ? `${minutes} 分 ` : ''}${seconds % 60} 秒`
+    return `${sign}${minutes ? `${minutes}分` : ''}${seconds % 60}秒`
   }
   return `${sign}${count.format(magnitude)}${unit === 'token' ? '' : ' 次'}`
 }
@@ -152,11 +152,10 @@ function renderGroup() {
   $('#session-members').innerHTML = Object.entries(sessions).map(([id, session]) => `
     <li class="${id === state.baseline ? 'group-member-baseline' : ''} ${state.ids.includes(id) ? '' : 'group-member-excluded'}">
       <input class="group-member-check" type="checkbox" data-session-check="${id}" aria-label="对比 ${id} · ${session.title}" ${state.ids.includes(id) ? 'checked' : ''}>
-      <div class="group-member-info"><div>
+      <div class="group-member-info"><div class="session-identity">
         <span class="comparison-swatch" style="background:${session.color}"></span><span class="comparison-member-label">${id}</span>
         <button type="button" class="group-member-name" data-action="session" data-id="${id}" title="${session.title}">${session.title}</button>
-        ${id === state.baseline ? '<span class="group-baseline-tag">基准</span>' : ''}
-      </div><small>${session.trace} · ${session.model}</small></div>
+      </div><span class="session-model">${session.model}</span><span class="session-baseline">${id === state.baseline ? '基准' : ''}</span></div>
     </li>`).join('')
   renderView()
 }
@@ -213,68 +212,69 @@ function renderReport() {
   const { input, ids, recommendations } = report
   const comparison = ids.find((id) => id !== input.baseline && ['A', 'B'].includes(id)) ?? ids.find((id) => id !== input.baseline)
   return `${notice}${stale ? `<div class="report-notice warning" role="status">${icon('info')}<strong>分析范围已变化</strong> 此报告对应 ${ids.join('、')}，以 ${input.baseline} 为基准。${state.ids.length < 2 ? ' 重新分析至少需要 2 条会话。' : ''}</div>` : ''}
-    <section class="panel report-overview" aria-labelledby="report-title">
-      <div class="report-heading"><h3 id="report-title" tabindex="-1"><span class="report-mark">${icon('sparkles')}</span> 对比报告</h3><span class="report-model">${escapeText(report.provider.name)} / ${escapeText(report.provider.model)}</span></div>
+    <section class="report-overview" aria-label="对比报告">
       <p class="report-summary">${report.summary}</p>
-      <div class="report-stats">${['wall', 'wait', 'token'].map((key) => renderStat(input.metrics.find((entry) => entry.id === `M-${key}-${comparison}`), key, input.baseline)).join('')}</div>
-      <div class="inline-evidence report-metric-evidence" id="report-metric-evidence" hidden></div>
+      <div class="report-stats">
+        <div class="report-stat-header" aria-hidden="true"><span>指标</span><span>${input.baseline} · 基准</span><span>${comparison}</span><span>差值</span></div>
+        ${['wall', 'wait', 'token'].map((key) => renderStat(input.metrics.find((entry) => entry.id === `M-${key}-${comparison}`), key, input.baseline)).join('')}
+      </div>
     </section>
-    <div class="report-grid">
-      <section aria-labelledby="recommendations-title">
-        <h4 class="section-heading" id="recommendations-title">优化建议 <small>${recommendations.length} 条</small></h4>
-        <div class="panel recommendations">${recommendations.length ? recommendations.map(renderRecommendation).join('') : '<p class="rec-observation" style="padding:12px 0;margin:0">补齐同口径数据后再生成跨会话建议。</p>'}</div>
-      </section>
-      <aside aria-label="报告上下文">
-        <section class="panel report-side"><h4>分析范围</h4>
-          <ul class="scope-list">${ids.map((id) => `<li><span class="comparison-swatch" style="background:${sessions[id].color}"></span><span class="sample-letter">${id}</span><strong>${sessions[id].title}</strong>${id === input.baseline ? '<span class="group-baseline-tag">基准</span>' : ''}</li>`).join('')}</ul>
-          <hr class="side-rule"><dl class="side-meta"><div><dt>读取方式</dt><dd>${ids.includes('C') ? 'C 分段读取' : '完整会话直读'}</dd></div><div><dt>记录覆盖</dt><dd>${ids.length} / ${ids.length} 条${ids.includes('C') ? ` · C ${longRecord.length} / ${longRecord.length} 段` : ''}</dd></div></dl>
-        </section>
-        <section class="panel report-side"><h4>数据限制</h4><ul class="limits">${report.limitations.map((text) => `<li>${text}</li>`).join('')}</ul></section>
-      </aside>
-    </div>`
+    <section class="recommendations" aria-labelledby="recommendations-title">
+      <h3 class="section-heading" id="recommendations-title">优化建议</h3>
+      ${recommendations.length ? recommendations.map(renderRecommendation).join('') : '<p class="no-recommendation">缺少同口径数据。</p>'}
+    </section>
+    <details class="report-notes">
+      <summary><span>数据说明</span><span class="report-model">${escapeText(report.provider.name)} · ${escapeText(report.provider.model)}</span>${icon('chevron-down')}</summary>
+      <dl class="report-coverage"><dt>记录覆盖</dt><dd>${ids.length} / ${ids.length} 条${ids.includes('C') ? ` · C ${longRecord.length} / ${longRecord.length} 段` : ' · 完整读取'}</dd></dl>
+      <ul class="limits">${report.limitations.map((text) => `<li>${text}</li>`).join('')}</ul>
+    </details>`
 }
 
 function renderStat(row, key, baseline) {
   const baselineValue = formatValue(row.baselineValue, row.unit)
   const value = formatValue(row.value, row.unit)
-  return `<button type="button" class="report-stat" data-action="inline-evidence" data-id="${row.id}" aria-controls="report-metric-evidence" aria-expanded="false"><span>${metrics[key].label}</span>${icon('chevron-down')}
-    <strong>${row.delta === null ? '未提供差值' : formatValue(row.delta, row.unit, true)}</strong>
-    <small>${baseline} ${baselineValue} → ${row.session} ${value}</small></button>`
+  const difference = row.delta === null ? '未提供' : formatValue(row.delta, row.unit, true)
+  const panel = `report-metric-${row.id}`
+  return `<button type="button" class="report-stat" data-action="inline-evidence" data-id="${row.id}" aria-controls="${panel}" aria-expanded="false"><span>${metrics[key].label}</span>
+    <span><span class="sr-only">${baseline} 基准 </span>${baselineValue}</span><span><span class="sr-only">${row.session} </span>${value}</span>
+    <strong><span class="sr-only">差值 </span>${difference}</strong>${icon('chevron-down')}</button>
+    <div class="inline-evidence report-metric-evidence" id="${panel}" hidden></div>`
 }
 
 function renderRecommendation(item, index) {
   const labels = { high: '高优先', medium: '中优先', low: '低优先' }
   const panel = `rec-evidence-${index}`
-  return `<details class="recommendation" ${index === 0 ? 'open' : ''}>
-    <summary><span class="rec-number">${String(index + 1).padStart(2, '0')}</span><strong>${item.title}</strong><span class="priority ${item.priority}">${labels[item.priority]}</span>${icon('chevron-right')}</summary>
+  return `<article class="recommendation" aria-labelledby="rec-title-${index}">
+    <header class="recommendation-heading"><h4 id="rec-title-${index}">${item.title}</h4><span class="priority ${item.priority}">${labels[item.priority]}</span></header>
     <div class="rec-body"><dl class="rec-steps">
       <div><dt>发现</dt><dd>${item.finding}</dd></div>
       <div><dt>为什么重要</dt><dd>${item.impact}</dd></div>
       <div><dt>怎么改</dt><dd>${item.action}</dd></div>
     </dl><div class="evidence-links">${item.evidenceIds.map((id) => {
       const step = evidence.find((entry) => entry.id === id)
-      return `<button type="button" class="evidence-link" data-action="inline-evidence" data-id="${id}" aria-controls="${panel}" aria-expanded="false">${step ? `${step.session} · STEP ${String(step.step).padStart(2, '0')}` : '用户等待差值'} ${icon('chevron-down')}</button>`
+      if (step) return `<button type="button" class="evidence-link" data-action="step-evidence" data-id="${id}" aria-haspopup="dialog" aria-controls="drawer">${step.session} · STEP ${String(step.step).padStart(2, '0')} ${icon('chevron-right')}</button>`
+      return `<button type="button" class="evidence-link" data-action="inline-evidence" data-id="${id}" aria-controls="${panel}" aria-expanded="false">用户等待差值 ${icon('chevron-down')}</button>`
     }).join('')}</div><div class="inline-evidence" id="${panel}" hidden></div></div>
-  </details>`
+  </article>`
 }
 
-function openDrawer(title, subtitle, body, footer = '', opener = document.activeElement) {
+function openDrawer(title, body, footer = '', opener = document.activeElement) {
   if (!drawer.open) dialogOpener = opener
-  drawer.innerHTML = `<header class="drawer-heading"><div><h2 id="drawer-title">${title}</h2><p>${subtitle}</p></div><button type="button" class="table-icon" data-action="close" aria-label="关闭抽屉" title="关闭" autofocus>${icon('x')}</button></header>
+  drawer.innerHTML = `<header class="drawer-heading"><h2 id="drawer-title">${title}</h2><button type="button" class="table-icon" data-action="close" aria-label="关闭抽屉" title="关闭" autofocus>${icon('x')}</button></header>
     <div class="drawer-body">${body}</div><footer class="drawer-footer">${footer || '<button type="button" class="button secondary" data-action="close">关闭</button>'}</footer>`
   if (!drawer.open) drawer.showModal()
 }
 
 function settings() {
   const { key, url, model } = state.provider
-  openDrawer('模型设置', '用于生成 Session 对比报告的模型。', `
+  openDrawer('模型设置', `
     <form id="provider-form" class="drawer-section" autocomplete="off">
       <label class="drawer-field">模型提供者<select id="provider-kind">${Object.entries(presets).map(([id, preset]) => `<option value="${id}" ${key === id ? 'selected' : ''}>${preset.name}</option>`).join('')}</select></label>
       <label class="drawer-field">接口 URL<input id="provider-url" type="url" required value="${escapeText(url)}" ${key === 'custom' ? '' : 'readonly'}><small>可填写 Base URL 或完整的 /chat/completions 地址。</small></label>
       <label class="drawer-field">Model ID<input id="provider-model" required maxlength="120" value="${escapeText(model)}" placeholder="例如 deepseek-chat"></label>
-      <label class="drawer-field">API Key <small>可选</small><input id="provider-key" type="password" autocomplete="new-password" placeholder="条件允许时使用本机配置的密钥"></label>
+      <label class="drawer-field"><span>API Key <small>可选</small></span><input id="provider-key" type="password" autocomplete="new-password"></label>
     </form>
-    <div class="drawer-note">${icon('shield')}<span>连接测试只发送一条固定短消息。原型使用模拟响应。</span></div>
+    <div class="drawer-note">${icon('shield')}<span>连接测试使用模拟响应。</span></div>
     <p id="connection-status" class="drawer-status" role="status" hidden></p>`, `
     <button type="button" class="button secondary footer-leading" data-action="test-connection">测试连接</button>
     <button type="button" class="button primary" data-action="save-provider">保存模型</button>`)
@@ -358,11 +358,11 @@ function renderPreview() {
   panel.innerHTML = `<header class="report-heading"><h3 id="analysis-preview-title" tabindex="-1">确认分析范围</h3><button type="button" class="table-icon" data-action="close-preview" aria-label="收起确认区" title="收起确认区">${icon('x')}</button></header>
     <dl class="preview-meta"><div><dt>目标服务</dt><dd>${escapeText(host)} · ${escapeText(state.provider.model)}</dd></div>
     <div><dt>范围</dt><dd>${input.sessions.length} 条会话 · 基准 ${state.baseline}</dd></div><div><dt>读取方式</dt><dd>${state.ids.includes('C') ? `C 分 ${longRecord.length} 段读取（模拟）` : '完整会话直读'}</dd></div></dl>
-    <div class="drawer-note">${icon('shield')}<span>实际接入后，完整会话将发送至上述服务，包含对话、推理记录、工具输入输出和日志。</span></div>
+    <div class="drawer-note">${icon('shield')}<span>接入后会发送完整会话，包括对话、推理、工具输入输出和日志。</span></div>
     <details class="raw-request"><summary>查看完整会话内容</summary><div class="raw-session-list">${input.sessions.map(({ id, content }) => `
       <details class="raw-session"><summary>${id} · ${sessions[id].title}</summary><pre tabindex="0">${escapeText(content)}</pre></details>`).join('')}</div></details>
-    <div class="preview-footer"><label class="drawer-field"><span>任务目标 <small>可选</small></span><input id="task-goal" maxlength="500" placeholder="例如：关注等待和导出校验" value="${escapeText(state.taskGoal)}"></label>
-    <button type="button" class="button primary" data-action="generate">${icon('sparkles')} 生成报告</button></div>`
+    <div class="preview-footer"><label class="drawer-field"><span>任务目标 <small>可选</small></span><input id="task-goal" maxlength="500" value="${escapeText(state.taskGoal)}"></label>
+    <button type="button" class="button primary" data-action="generate">生成报告</button></div>`
 }
 
 function generate() {
@@ -430,31 +430,38 @@ function metricDetails(id, rows, baseline) {
 
 function metricDetail(id) {
   const { title, fields } = metricDetails(id, metricRows(state.ids, state.baseline), state.baseline)
-  openDrawer(title, '原始值与基准差', fields)
+  openDrawer(title, fields)
 }
 
 function toggleInlineEvidence(button) {
-  const panelId = button.getAttribute('aria-controls')
-  const panel = document.getElementById(panelId)
+  const panel = document.getElementById(button.getAttribute('aria-controls'))
   const show = button.getAttribute('aria-expanded') !== 'true'
-  document.querySelectorAll(`[aria-controls="${panelId}"]`).forEach((peer) => {
-    peer.setAttribute('aria-expanded', String(show && peer === button))
-  })
+  const openButton = button.closest('.report-stats, .evidence-links').querySelector('[aria-expanded="true"]')
+  if (openButton && openButton !== button) {
+    openButton.setAttribute('aria-expanded', 'false')
+    document.getElementById(openButton.getAttribute('aria-controls')).hidden = true
+  }
+  button.setAttribute('aria-expanded', String(show))
   panel.hidden = !show
   if (!show) return
 
-  const id = button.dataset.id
-  const input = state.report.input
+  const { metrics: rows, baseline } = state.report.input
+  const { title, fields } = metricDetails(button.dataset.id, rows, baseline)
+  panel.innerHTML = button.classList.contains('report-stat') ? fields : `<strong>${title}</strong>${fields}`
+}
+
+function openStepEvidence(id, opener) {
   const step = evidence.find((entry) => entry.id === id)
-  if (step) {
-    const session = input.sessions.find((entry) => entry.id === step.session)
-    const message = JSON.parse(session.content).messages.find((entry) => entry.step === step.step)
-    panel.innerHTML = `<strong>${step.session} · STEP ${String(step.step).padStart(2, '0')} · ${step.label}</strong>
-      <pre tabindex="0">${escapeText(JSON.stringify(message, null, 2))}</pre>`
-  } else {
-    const { title, fields } = metricDetails(id, input.metrics, input.baseline)
-    panel.innerHTML = `<strong>${title} · 原始值与基准差</strong>${fields}`
-  }
+  const session = state.report.input.sessions.find((entry) => entry.id === step.session)
+  const message = JSON.parse(session.content).messages.find((entry) => entry.step === step.step)
+  openDrawer(`${session.id} · STEP ${String(step.step).padStart(2, '0')} · ${step.label}`, `
+    <dl class="comparison-detail-fields">
+      <dt>会话</dt><dd>${sessions[session.id].title}</dd>
+      <dt>工具</dt><dd><code>${escapeText(message.tool)}</code></dd>
+      ${message.waitMs === undefined ? '' : `<dt>用户等待</dt><dd>${formatValue(message.waitMs, 'ms')}</dd>`}
+    </dl>
+    <section class="raw-request step-evidence"><h3>输入</h3><pre tabindex="0">${escapeText(message.input)}</pre></section>
+    <section class="raw-request step-evidence"><h3>输出</h3><pre tabindex="0">${escapeText(message.output)}</pre></section>`, '', opener)
 }
 
 function selectIds(ids, baseline = state.baseline, focusId) {
@@ -474,10 +481,11 @@ const actions = {
   cancel,
   'save-provider': saveProvider,
   'test-connection': testConnection,
+  'step-evidence': openStepEvidence,
   metric: metricDetail,
-  session: (id) => openDrawer(sessions[id].title, `${id} · ${sessions[id].format}`, `<div class="raw-request"><pre tabindex="0">${escapeText(sessionInput(id).content)}</pre></div>`),
-  definitions: () => openDrawer('数据口径', '指标的可比条件', `<dl class="comparison-definitions"><dt>总耗时</dt><dd>OpenCode 优先采用首次 Prompt 到最终 assistant 完成的墙钟时间。Markdown 样例只有 Assistant 响应累计。</dd><dt>Token</dt><dd>逐 STEP 统计上报用量，扣除可识别的缓存读，并保留用量覆盖率。</dd><dt>重复动作</dt><dd>读文件按范围、命令按工作目录与原文分组。诊断记录保留重试与复测原因。</dd></dl>`),
-  history: () => openDrawer('历史会话', '当前原型的示例会话', `<ul class="scope-list">${Object.entries(sessions).map(([id, session]) => `<li><span class="sample-letter">${id}</span><button type="button" class="text-action" data-action="session" data-id="${id}">${session.title}</button></li>`).join('')}</ul>`),
+  session: (id) => openDrawer(sessions[id].title, `<span class="session-model">${sessions[id].trace} · ${sessions[id].format}</span><div class="raw-request"><pre tabindex="0">${escapeText(sessionInput(id).content)}</pre></div>`),
+  definitions: () => openDrawer('数据口径', `<dl class="comparison-definitions"><dt>总耗时</dt><dd>OpenCode 优先采用首次 Prompt 到最终 assistant 完成的墙钟时间。Markdown 样例只有 Assistant 响应累计。</dd><dt>Token</dt><dd>逐 STEP 统计上报用量，扣除可识别的缓存读，并保留用量覆盖率。</dd><dt>重复动作</dt><dd>读文件按范围、命令按工作目录与原文分组。诊断记录保留重试与复测原因。</dd></dl>`),
+  history: () => openDrawer('历史会话', `<ul class="scope-list">${Object.entries(sessions).map(([id, session]) => `<li><span class="sample-letter">${id}</span><button type="button" class="text-action" data-action="session" data-id="${id}">${session.title}</button></li>`).join('')}</ul>`),
 }
 
 document.addEventListener('click', (event) => {
@@ -488,7 +496,7 @@ document.addEventListener('click', (event) => {
     renderView()
   }
   if (button.dataset.action === 'inline-evidence') toggleInlineEvidence(button)
-  else actions[button.dataset.action]?.(button.dataset.id)
+  else actions[button.dataset.action]?.(button.dataset.id, button)
 })
 
 document.addEventListener('change', (event) => {

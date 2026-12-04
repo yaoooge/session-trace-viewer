@@ -11,7 +11,7 @@ src/
 ├── modules/
 │   ├── library/             # 导入、导出、历史、分组管理及持久化
 │   ├── trace/               # 单会话概览、过程分析、执行时间线和详情
-│   └── comparison/          # 分组成员比较、指标图表、工具差异
+│   └── comparison/          # 分组成员比较、指标图表、工具差异和 AI 分析
 ├── domain/
 │   └── trace/               # 会话契约、解析、STEP/PART、耗时及 Token 规则
 ├── platform/               # OpenCode 本机 API 等平台适配
@@ -35,6 +35,8 @@ src/
 | `shared` | 复用时间和日期格式、基础主题、通用按钮与弹层样式，以及背景点击判定。初始焦点、STEP/PART 返回层级和证据跳转由业务组件控制。图表交互和专属图例留在所属模块。 |
 
 工作区将对比页的工具或异常条件传给单会话页。工具条件用 `undefined` 表示全量，用 `null` 表示未命名工具。将导入记录写入分组、从历史移除会话均使用跨两个对象仓库的 IndexedDB 事务。
+
+AI 分析复用 `comparison` 的指标和选中范围，浏览器通过 `platform` 把确认后的输入交给本机 Node API。模型配置历史存到本机 SQLite，由服务端加密保存手动输入的凭据。浏览器仅持久化当前配置 ID，发送时携带确认过的配置版本。工作区消费 STEP 证据事件，并通过 `trace` 的公开入口打开详情抽屉。 [AI 对比设计](requirements/ai-session-comparison/DESIGN.md)
 
 边界测试检查跨模块内部导入、反向依赖、前端导入服务端源码及循环依赖。[测试实现](../tests/integration/architecture/frontendBoundaries.test.ts)
 

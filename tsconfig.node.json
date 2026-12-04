@@ -13,5 +13,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["vite.config.ts", "server/**/*.ts", "tests/integration/**/*.ts"]
+  "include": ["vite.config.ts", "server/**/*.ts", "src/platform/aiProtocol.ts", "tests/integration/**/*.ts"]
 }

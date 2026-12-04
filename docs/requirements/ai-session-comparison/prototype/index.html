@@ -15,7 +15,6 @@
   <svg class="symbol-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
     <symbol id="icon-sparkles" viewBox="0 0 24 24"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4M22 5h-4M4 17v2M5 18H3"/></symbol>
     <symbol id="icon-settings" viewBox="0 0 24 24"><path d="M21 4h-7M10 4H3m18 8h-9m-4 0H3m18 8h-5m-4 0H3M14 2v4m-6 4v4m8 4v4"/></symbol>
-    <symbol id="icon-external" viewBox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"/></symbol>
     <symbol id="icon-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
     <symbol id="icon-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/></symbol>
     <symbol id="icon-loader" viewBox="0 0 24 24"><path d="M12 2v4m4.2 1.8 2.9-2.9M18 12h4m-5.8 4.2 2.9 2.9M12 18v4m-4.2-5.8-2.9 2.9M6 12H2m5.8-4.2L4.9 4.9"/></symbol>
@@ -23,8 +22,7 @@
   <div class="app-shell">
     <header class="app-header">
       <div class="brand-block"><div class="brand-mark" data-icon="workflow"></div><h1>Session Trace Viewer</h1></div>
-      <nav class="workspace-crumbs" aria-label="当前位置"><i data-icon="panels"></i><span>工作区</span><i data-icon="chevron-right"></i><span>分组对比</span><i data-icon="chevron-right"></i><strong aria-current="page" id="crumb-current">导出功能回归</strong></nav>
-      <div class="header-actions"><span class="local-badge"><i></i> 示例数据</span></div>
+      <div class="header-actions">示例数据</div>
     </header>
     <aside class="session-library">
       <nav class="workspace-nav" aria-label="会话和分组">
@@ -35,13 +33,12 @@
     <main class="workspace">
       <section class="session-comparison" id="group-workspace" aria-labelledby="group-title">
         <header class="page-heading">
-          <div class="group-page-title"><span class="file-icon" data-icon="folder-open"></span><div><h2 id="group-title" tabindex="-1">导出功能回归</h2><p>修复 CSV 导出并通过回归用例</p></div></div>
+          <h2 id="group-title" tabindex="-1">导出功能回归</h2>
           <button type="button" class="button secondary" data-action="definitions"><i data-icon="info"></i> 数据口径</button>
         </header>
-        <section class="group-members" aria-labelledby="group-members-title">
+        <section class="group-members" aria-label="组内会话">
           <header>
-            <h3 id="group-members-title">组内会话</h3>
-            <span id="selection-count" role="status"></span>
+            <span class="selection-count" id="selection-count" role="status"></span>
             <label class="comparison-baseline"><span>对比基准</span><select id="baseline" aria-label="对比基准"></select></label>
             <label class="group-select-all"><input type="checkbox" id="select-all"> 全选</label>
           </header>

@@ -2,7 +2,8 @@ import { createReadStream, existsSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { extname, join, normalize, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { getSession, listDatabaseSessions, SessionDatabaseError, SessionNotFoundError } from './sessionSource.js'
+import { handleAi } from './ai/routes.js'
+import { getSession, listDatabaseSessions, SessionDatabaseError, SessionNotFoundError, type SessionListCursor } from './sessionSource.js'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const dist = join(root, 'dist')
@@ -56,12 +57,21 @@ async function readSource(request: IncomingMessage) {
     throw new TypeError('请求中的 JSON 无效。')
   }
   if (!source || typeof source !== 'object' || Array.isArray(source)) throw new TypeError('请求内容无效。')
-  const { databasePath, query } = source as Record<string, unknown>
+  const { databasePath, query, cursor } = source as Record<string, unknown>
   if (databasePath !== undefined && (typeof databasePath !== 'string' || !databasePath.trim() || databasePath.includes('\u0000'))) {
     throw new TypeError('SQLite 数据库路径无效。')
   }
   if (query !== undefined && typeof query !== 'string') throw new TypeError('搜索词无效。')
-  return { databasePath: databasePath?.trim(), query: query?.trim() }
+  let next: SessionListCursor | undefined
+  if (cursor !== undefined) {
+    if (typeof cursor !== 'object' || cursor === null || !('id' in cursor) || typeof cursor.id !== 'string'
+      || !cursor.id || cursor.id.length > 512 || !('updatedAt' in cursor)
+      || (cursor.updatedAt !== null && (typeof cursor.updatedAt !== 'number' || !Number.isSafeInteger(cursor.updatedAt)))) {
+      throw new TypeError('会话分页位置无效。')
+    }
+    next = { id: cursor.id, updatedAt: cursor.updatedAt }
+  }
+  return { databasePath: databasePath?.trim(), query: query?.trim(), cursor: next }
 }
 
 function serveStatic(pathname: string, response: ServerResponse) {
@@ -89,12 +99,17 @@ export const server = createServer(async (request, response) => {
       return
     }
 
+    if (url.pathname.startsWith('/api/ai/')) {
+      await handleAi(request, response, url.pathname, json)
+      return
+    }
+
     try {
       if (request.method === 'GET' && match) {
         json(response, 200, await getSession(match[1]))
       } else if (request.method === 'POST' && (match || url.pathname === '/api/sessions/search')) {
-        const { databasePath, query } = await readSource(request)
-        const data = match ? await getSession(match[1], { path: databasePath }) : listDatabaseSessions(databasePath, query)
+        const { databasePath, query, cursor } = await readSource(request)
+        const data = match ? await getSession(match[1], { path: databasePath }) : listDatabaseSessions(databasePath, query, cursor)
         json(response, 200, data)
       } else {
         json(response, 404, { error: '接口不存在' })

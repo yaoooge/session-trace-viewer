@@ -169,20 +169,30 @@ export async function exportFromDatabase(sessionId: string, databaseFile = resol
 interface SessionSummary {
   id: string
   title: string | null
-  updatedAt: number
+  updatedAt: number | null
 }
 
-export function listDatabaseSessions(path?: string, query = '') {
+export type SessionListCursor = Pick<SessionSummary, 'id' | 'updatedAt'>
+
+export function listDatabaseSessions(path?: string, query = '', cursor?: SessionListCursor) {
   return withDatabase(resolveDatabasePath(path), (database, databaseFile) => {
     const limit = 30
+    const after = cursor ? `AND (
+      (? IS NOT NULL AND (time_updated < ? OR time_updated IS NULL))
+      OR (time_updated IS ? AND id > ?)
+    )` : ''
+    const bindings = cursor ? [cursor.updatedAt, cursor.updatedAt, cursor.updatedAt, cursor.id] : []
     const sessions = queryRows<SessionSummary>(database, `
       SELECT id, title, time_updated AS updatedAt
       FROM session
-      WHERE instr(lower(id), lower(?)) > 0 OR instr(lower(coalesce(title, '')), lower(?)) > 0
+      WHERE (instr(lower(id), lower(?)) > 0 OR instr(lower(coalesce(title, '')), lower(?)) > 0)
+      ${after}
       ORDER BY time_updated DESC, id
       LIMIT ?;
-    `, query, query, limit + 1)
-    return { databasePath: databaseFile, sessions: sessions.slice(0, limit), hasMore: sessions.length > limit }
+    `, query, query, ...bindings, limit + 1)
+    const last = sessions[limit - 1]
+    const nextCursor = sessions.length > limit ? { id: last.id, updatedAt: last.updatedAt } : undefined
+    return { databasePath: databaseFile, sessions: sessions.slice(0, limit), hasMore: nextCursor !== undefined, nextCursor }
   })
 }
 

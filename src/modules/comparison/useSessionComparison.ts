@@ -5,7 +5,7 @@ export function useSessionComparison(
   groupId: Readonly<Ref<string | undefined>>,
   members: Readonly<Ref<readonly ComparisonSource[]>>,
 ) {
-  const tab = ref<'metrics' | 'tools'>('metrics')
+  const tab = ref<'metrics' | 'tools' | 'ai'>('metrics')
   const toolMetric = ref<ToolMetric>('calls')
   const excludedIds = ref(new Set<string>())
   const summaries = new WeakMap<ComparisonSource, ComparisonSession>()

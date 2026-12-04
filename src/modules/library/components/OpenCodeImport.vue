@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowRight, Database, LoaderCircle, Search } from 'lucide-vue-next'
+import { ArrowRight, ChevronDown, Database, LoaderCircle, Search } from 'lucide-vue-next'
 import { computed, ref, shallowRef, useId, watch } from 'vue'
 import { searchDatabaseSessions, type SessionDatabaseSource } from '@/platform/openCodeSessionClient'
 
@@ -74,18 +74,23 @@ watch([() => props.active, sourceReady, customPath], ([active, ready, path], _, 
   onCleanup(() => clearTimeout(timer))
 }, { immediate: true })
 
-async function search(term: string) {
+async function search(term: string, append = false) {
   if (!sourceReady.value) return
+  const previous = append ? result.value : undefined
+  if (append && (listing.value || !previous?.nextCursor)) return
   listing.value?.abort()
   const request = new AbortController()
   listing.value = request
-  result.value = undefined
+  if (!append) result.value = undefined
   listError.value = ''
   appliedQuery.value = term.trim()
   try {
-    const found = await searchDatabaseSessions({ path: customPath.value }, appliedQuery.value, request.signal)
+    const found = await searchDatabaseSessions({ path: customPath.value }, appliedQuery.value, request.signal, previous?.nextCursor)
     if (request.signal.aborted) return
-    result.value = found
+    if (previous) {
+      const listed = new Set(previous.sessions.map(({ id }) => id))
+      result.value = { ...found, sessions: [...previous.sessions, ...found.sessions.filter(({ id }) => !listed.has(id))] }
+    } else result.value = found
     rememberPath(customPath.value)
   } catch (cause) {
     if (!request.signal.aborted) listError.value = cause instanceof Error ? cause.message : String(cause)
@@ -138,12 +143,11 @@ function openSession(id: string) {
         <button v-if="directId" class="button secondary" type="button" :disabled="busy" @click="openSession(directId)"><ArrowRight :size="15" /> 读取 ID</button>
       </form>
       <h3 :id="formId + '-recent'">{{ appliedQuery ? '搜索结果' : '数据库最近会话' }}</h3>
-      <p v-if="listing" class="session-db-status" role="status"><LoaderCircle class="spin-icon" :size="13" /> 正在读取会话…</p>
-      <p v-else-if="listError" class="session-source-error" role="alert">{{ listError }}</p>
-      <template v-else-if="result">
+      <p v-if="listing && !result" class="session-db-status" role="status"><LoaderCircle class="spin-icon" :size="13" /> 正在读取会话…</p>
+      <template v-if="result">
         <p class="session-browser-path">{{ result.databasePath }}</p>
         <ul v-if="result.sessions.length" class="session-browser-results">
-          <li v-for="session in (appliedQuery ? result.sessions : result.sessions.slice(0, 5))" :key="session.id">
+          <li v-for="session in result.sessions" :key="session.id">
             <button type="button" :disabled="busy" @click="openSession(session.id)">
               <strong>{{ session.title || session.id }}</strong>
               <small>{{ session.id }} · {{ session.updatedAt === null ? '—' : dateTime.format(session.updatedAt) }}</small>
@@ -152,8 +156,15 @@ function openSession(id: string) {
           </li>
         </ul>
         <p v-else class="session-db-status" role="status">{{ appliedQuery ? '没有匹配的会话。' : '此数据库中没有会话。' }}</p>
-        <p v-if="appliedQuery && result.hasMore" class="session-db-status">显示最近更新的 {{ result.sessions.length }} 条匹配会话。</p>
+        <div v-if="result.sessions.length" class="session-browser-pagination">
+          <span class="session-db-status" role="status">已显示 {{ result.sessions.length }} 条</span>
+          <button v-if="result.nextCursor" class="button secondary" type="button" :disabled="busy || !!listing" @click="search(appliedQuery, true)">
+            <LoaderCircle v-if="listing" class="spin-icon" :size="15" /><ChevronDown v-else :size="15" />
+            {{ listing ? '正在读取…' : '加载更多' }}
+          </button>
+        </div>
       </template>
+      <p v-if="listError" class="session-source-error" role="alert">{{ listError }}</p>
     </section>
   </div>
 </template>
