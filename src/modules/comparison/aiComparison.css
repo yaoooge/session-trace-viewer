@@ -19,6 +19,13 @@
 .ai-status { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; padding: 8px 12px; background: var(--brand-soft); }
 .ai-status button, .ai-test-button { margin-inline-end: auto; }
 .ai-status.ai-failure { color: var(--danger); background: #fff1f2; }
+.ai-run-log { max-height: 280px; margin-block: 8px; padding: 4px 12px; overflow: auto; border-block: 1px solid var(--line); background: var(--panel); }
+.ai-run-log ol { margin: 0; padding: 0; list-style: none; }
+.ai-run-log li { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px; padding-block: 4px; overflow-wrap: anywhere; }
+.ai-run-log li + li { border-top: 1px solid var(--line); }
+.ai-run-log time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.ai-log-warning { color: #8a5112; }
+.ai-log-error { color: var(--danger); }
 .ai-spinner { animation: ai-spin 1s linear infinite; }
 @keyframes ai-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ai-spinner { animation: none; } }

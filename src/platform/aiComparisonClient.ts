@@ -1,4 +1,4 @@
-import { isAiEvent, isAiProvider, isObject, type AiEvent, type AiInput, type AiProvider, type ProviderDraft } from './aiProtocol'
+import { isAiEvent, isAiProvider, isObject, type AiInput, type AiProvider, type AiRunUpdate, type ProviderDraft } from './aiProtocol'
 
 async function aiRequest(path: string, body?: unknown, signal?: AbortSignal) {
   const response = await fetch(`/api/ai/${path}`, {
@@ -26,17 +26,19 @@ export async function listAiProviders(signal: AbortSignal) {
 
 export async function testAiProvider(draft: ProviderDraft | { providerId: string; providerRevision: string }, signal: AbortSignal) { await aiRequest('test', draft, signal) }
 
-export async function runAiComparison(provider: Pick<AiProvider, 'id' | 'revision'>, input: AiInput, signal: AbortSignal, onProgress: (event: Extract<AiEvent, { type: 'progress' }>) => void) {
+export async function runAiComparison(provider: Pick<AiProvider, 'id' | 'revision'>, input: AiInput, signal: AbortSignal, onUpdate: (event: AiRunUpdate) => void) {
   const response = await aiRequest('compare', { providerId: provider.id, providerRevision: provider.revision, input }, signal)
   const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader()
   if (!reader) throw new Error('无法读取 AI 报告。')
   let pending = ''
   function parse(line: string) {
-    const event: unknown = JSON.parse(line)
+    let event: unknown
+    try { event = JSON.parse(line) }
+    catch { throw new Error('本机 AI 接口返回了无效事件。') }
     if (!isAiEvent(event)) throw new Error('本机 AI 接口返回了无效事件。')
     if (event.type === 'error') throw new Error(event.error)
-    if (event.type === 'progress') onProgress(event)
-    return event.type === 'report' ? event : undefined
+    if (event.type === 'report') return event
+    onUpdate(event)
   }
   try {
     for (;;) {

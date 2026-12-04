@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { analyze, segmentSessions } from '../../../server/ai/analyze'
-import { chat, parseModel } from '../../../server/ai/model'
+import { chat, parseModel, readChatContent } from '../../../server/ai/model'
 import { inputBytes, type AiEvent, type AiInput } from '../../../src/platform/aiProtocol'
 
 vi.mock('../../../server/ai/model', async (importOriginal) => ({
@@ -39,13 +39,22 @@ describe('AI comparison', () => {
         expect(payload.excerpts.some((item: { content: string }) => item.content.includes('首条'))).toBe(true)
         return JSON.stringify(report)
       }
-      if (payload.id === 'A-2') throw new Error('mock segment failed')
+      if (payload.id === 'A-2') return readChatContent({ choices: [{ finish_reason: 'length', message: { content: null, reasoning_content: 'private-fixture-text' } }], usage: { completion_tokens: 1500 } }, 200, 1500)
       return JSON.stringify({ findings: payload.locations.length ? [{ text: '首条', evidenceIds: ['E-A-1', 'fabricated'] }] : [] })
     })
     const events: AiEvent[] = []
     await analyze(model, input('首条\n' + '数据段\n'.repeat(170)), new AbortController().signal, (event) => events.push(event))
     const result = events.at(-1)
     expect(result).toMatchObject({ type: 'report', coverage: { segmented: true, missing: ['A-2'], checked: ['E-A-1'] } })
+    const failure = events.find((event) => event.type === 'log' && event.level === 'warning')
+    expect(failure).toMatchObject({ type: 'log', message: expect.stringMatching(/第 2 \/ \d+ 段读取失败.*HTTP 200.*finish_reason=length.*实际输出 1500 Token.*有推理字段/) })
+    expect(JSON.stringify(events)).not.toContain('private-fixture-text')
+  })
+
+  it('reads text parts and limits empty-response diagnostics to known metadata', () => {
+    expect(readChatContent({ choices: [{ message: { content: [{ type: 'text', text: 'OK' }] } }] }, 200, 1500)).toBe('OK')
+    expect(() => readChatContent({ choices: [{ finish_reason: 'private-fixture-reason', message: { content: '' } }] }, 200, 1500))
+      .toThrow('模型未返回可用内容（HTTP 200，finish_reason=其他，输出上限 1500 Token，message.content=空字符串）。')
   })
 
   it('rejects a report with a hallucinated reference and keeps input whole in direct mode', async () => {
@@ -63,6 +72,7 @@ describe('AI comparison', () => {
     const events: AiEvent[] = []
     await analyze(model, input('短会话原始记录'), new AbortController().signal, (event) => events.push(event))
     expect(vi.mocked(chat).mock.calls[1][1]).toContain('上一份输出未通过应用校验')
+    expect(events).toContainEqual({ type: 'log', level: 'warning', message: expect.stringContaining('报告校验未通过，正在重试') })
     expect(events.at(-1)).toMatchObject({ type: 'report', report })
   })
 

@@ -56,7 +56,7 @@ export function parseModel(value: unknown, previous?: ModelConfig): ModelConfig 
     allowInsecureHttp: remoteHttp, apiKey: apiKey?.trim() || savedKey }
 }
 
-function chatResponse(config: ModelConfig, body: string, signal: AbortSignal): Promise<unknown> {
+function chatResponse(config: ModelConfig, body: string, signal: AbortSignal): Promise<{ status: number; payload: unknown }> {
   const url = new URL(config.url)
   const envKey = { deepseek: 'DEEPSEEK_API_KEY', glm: 'GLM_API_KEY', kimi: 'MOONSHOT_API_KEY', custom: 'VIEWER_AI_API_KEY' }[config.kind]
   const apiKey = config.apiKey || process.env[envKey]
@@ -90,9 +90,8 @@ function chatResponse(config: ModelConfig, body: string, signal: AbortSignal): P
       if (status < 200 || status >= 300) {
         response.destroy()
         const detail = status === 401 || status === 403 ? '模型服务拒绝认证，请检查 API Key。'
-          : status === 429 ? '模型服务限流或额度不足。' : status === 404 ? '模型或接口不存在，请检查 Model ID 和 URL。'
-            : `模型服务返回 HTTP ${status}。`
-        reject(new AiError(detail, 502))
+          : status === 429 ? '模型服务限流或额度不足。' : status === 404 ? '模型或接口不存在，请检查 Model ID 和 URL。' : ''
+        reject(new AiError(`模型服务返回 HTTP ${status}。${detail}`, 502))
         return
       }
       let size = 0
@@ -106,8 +105,8 @@ function chatResponse(config: ModelConfig, body: string, signal: AbortSignal): P
       })
       response.on('error', () => reject(new AiError('模型响应连接中断。', 502)))
       response.on('end', () => {
-        try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))) }
-        catch { reject(new AiError('模型响应不是有效 JSON。', 502)) }
+        try { resolve({ status, payload: JSON.parse(Buffer.concat(chunks).toString('utf8')) }) }
+        catch { reject(new AiError(`模型服务返回 HTTP ${status}，响应不是有效 JSON。`, 502)) }
       })
     })
     upstream.on('error', (error: NodeJS.ErrnoException) => reject(new AiError(timeout.aborted ? '模型请求超时。'
@@ -116,12 +115,44 @@ function chatResponse(config: ModelConfig, body: string, signal: AbortSignal): P
   })
 }
 
+const knownFinishReasons = new Set(['stop', 'length', 'tool_calls', 'function_call', 'content_filter'])
+
+function hasText(value: unknown) { return typeof value === 'string' && !!value.trim() }
+
+export function readChatContent(reply: unknown, status: number, maxTokens: number) {
+  const first: unknown = isObject(reply) && Array.isArray(reply.choices) ? reply.choices[0] : undefined
+  const choice = isObject(first) ? first : undefined
+  const message = isObject(choice?.message) ? choice.message : undefined
+  const content = message?.content
+  if (typeof content === 'string' && content.trim()) return content.trim()
+  if (Array.isArray(content)) {
+    const text = content.flatMap((part: unknown) => isObject(part) && part.type === 'text' && typeof part.text === 'string' ? [part.text] : []).join('').trim()
+    if (text) return text
+  }
+
+  const reason = choice?.finish_reason
+  const finish = typeof reason === 'string' && knownFinishReasons.has(reason) ? reason : reason == null ? '未提供' : '其他'
+  const usage = isObject(reply) && isObject(reply.usage) ? reply.usage : undefined
+  const details = isObject(usage?.completion_tokens_details) ? usage.completion_tokens_details : undefined
+  const diagnostics = [`HTTP ${status}`, `finish_reason=${finish}`, `输出上限 ${maxTokens} Token`]
+  if (Number.isSafeInteger(usage?.completion_tokens)) diagnostics.push(`实际输出 ${usage?.completion_tokens} Token`)
+  if (Number.isSafeInteger(details?.reasoning_tokens)) diagnostics.push(`推理 ${details?.reasoning_tokens} Token`)
+  if (!choice) diagnostics.push('缺少 choices[0]')
+  else if (!message) diagnostics.push('缺少 message')
+  else {
+    const contentState = content === null ? 'null' : content === undefined ? '未提供'
+      : typeof content === 'string' ? '空字符串' : Array.isArray(content) ? '无文本片段' : '格式不支持'
+    diagnostics.push(`message.content=${contentState}`)
+    if (hasText(message.reasoning_content) || hasText(message.reasoning)) diagnostics.push('有推理字段')
+    if (hasText(message.refusal)) diagnostics.push('有拒答字段')
+    if (Array.isArray(message.tool_calls) && message.tool_calls.length) diagnostics.push('有工具调用字段')
+  }
+  throw new AiError(`模型未返回可用内容（${diagnostics.join('，')}）。`, 502)
+}
+
 export async function chat(config: ModelConfig, system: string, input: string, signal: AbortSignal, maxTokens: number) {
-  const reply = await chatResponse(config, JSON.stringify({
+  const { status, payload } = await chatResponse(config, JSON.stringify({
     model: config.model, messages: [{ role: 'system', content: system }, { role: 'user', content: input }], max_tokens: maxTokens,
   }), signal)
-  const choice: unknown = isObject(reply) && Array.isArray(reply.choices) ? reply.choices[0] : undefined
-  const message = isObject(choice) ? choice.message : undefined
-  if (!isObject(message) || typeof message.content !== 'string' || !message.content.trim()) throw new AiError('模型未返回可用内容。', 502)
-  return message.content.trim()
+  return readChatContent(payload, status, maxTokens)
 }

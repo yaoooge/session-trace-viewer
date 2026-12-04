@@ -64,13 +64,14 @@ function checkedReport(text: string, refs: Set<string>): AiReport {
   }
 }
 
-async function getReport(config: ModelConfig, input: unknown, refs: Set<string>, signal: AbortSignal) {
+async function getReport(config: ModelConfig, input: unknown, refs: Set<string>, signal: AbortSignal, send: (event: AiEvent) => void) {
   const payload = JSON.stringify(input)
   const first = await chat(config, reportPrompt, payload, signal, 4096)
   try { return checkedReport(first, refs) }
   catch (error) {
     if (!(error instanceof AiError)) throw error
     signal.throwIfAborted()
+    send({ type: 'log', level: 'warning', message: `报告校验未通过，正在重试。${error.message}` })
     const correction = error instanceof ReportValidationError ? error.correction : '只返回一个完整、能被 JSON.parse 解析的 JSON 对象。'
     const prompt = `${reportPrompt}\n\n上一份输出未通过应用校验。请重新阅读原始输入后重新生成。${correction}`
     return checkedReport(await chat(config, prompt, payload, signal, 4096), refs)
@@ -128,12 +129,14 @@ export async function analyze(config: ModelConfig, input: AiInput, signal: Abort
   for (const session of input.sessions) for (const location of session.locations) allRefs.add(location.id)
   if (inputBytes(input) <= budget) {
     send({ type: 'progress', phase: 'compare', completed: 0, total: input.sessions.length })
-    const report = await getReport(config, input, allRefs, signal)
+    send({ type: 'log', level: 'info', message: '正在直接读取会话并生成报告。' })
+    const report = await getReport(config, input, allRefs, signal, send)
     send({ type: 'report', report, coverage: { segmented: false, total: input.sessions.length, completed: input.sessions.length, missing: [], checked: input.sessions.map(({ id }) => id) } })
     return
   }
 
   const segments = segmentSessions(input.sessions, budget - 650)
+  send({ type: 'log', level: 'info', message: `超过直读预算，分为 ${segments.length} 段。` })
   const coverage: AiCoverage = { segmented: true, total: segments.length, completed: 0, missing: [], checked: [] }
   const results: SegmentResult[] = []
   const allowed = new Set(input.metrics.map(({ id }) => id))
@@ -141,6 +144,8 @@ export async function analyze(config: ModelConfig, input: AiInput, signal: Abort
   for (const [index, segment] of segments.entries()) {
     send({ type: 'progress', phase: 'read', completed: index, total: segments.length })
     signal.throwIfAborted()
+    const segmentLabel = `第 ${index + 1} / ${segments.length} 段`
+    send({ type: 'log', level: 'info', message: `正在读取${segmentLabel}。` })
     try {
       const ids = new Set(segment.locations.map(({ id }) => id))
       const response = await chat(config, segmentPrompt, JSON.stringify({ taskGoal: input.taskGoal, ...segment }), signal, 1500)
@@ -148,15 +153,18 @@ export async function analyze(config: ModelConfig, input: AiInput, signal: Abort
       results.push({ id: segment.id, session: segment.session, findings })
       for (const id of ids) allowed.add(id)
       coverage.completed++
+      send({ type: 'log', level: 'info', message: `${segmentLabel}读取完成，提取 ${findings.length} 条发现。` })
     } catch (error) {
       signal.throwIfAborted()
       lastFailure = error
       coverage.missing.push(segment.id)
+      send({ type: 'log', level: 'warning', message: `${segmentLabel}读取失败。${error instanceof AiError ? error.message : '未能读取该段。'}` })
       if (!coverage.completed && coverage.missing.length === 2) throw error
     }
   }
   if (!coverage.completed) throw lastFailure ?? new AiError('没有可用于汇总的分段。', 502)
   send({ type: 'progress', phase: 'compare', completed: coverage.completed, total: coverage.total })
+  send({ type: 'log', level: 'info', message: `正在汇总 ${coverage.completed} / ${coverage.total} 段的结果。` })
 
   const final = { baseline: input.baseline, taskGoal: input.taskGoal, coverage, metrics: input.metrics,
     results, excerpts: [] as { session: string; locations: AiLocation[]; content: string }[] }
@@ -183,6 +191,6 @@ export async function analyze(config: ModelConfig, input: AiInput, signal: Abort
     }
   }
   const refs = new Set([...input.metrics.map(({ id }) => id), ...picked, ...coverage.checked].filter((id) => allowed.has(id)))
-  const report = await getReport(config, final, refs, signal)
+  const report = await getReport(config, final, refs, signal, send)
   send({ type: 'report', report, coverage })
 }

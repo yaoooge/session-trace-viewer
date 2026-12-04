@@ -63,8 +63,10 @@ export interface AiCoverage {
   missing: string[]
   checked: string[]
 }
-export type AiEvent =
+export type AiRunUpdate =
   | { type: 'progress'; phase: 'read' | 'compare'; completed: number; total: number }
+  | { type: 'log'; level: 'info' | 'warning'; message: string }
+export type AiEvent = AiRunUpdate
   | { type: 'report'; report: AiReport; coverage: AiCoverage }
   | { type: 'error'; error: string }
 
@@ -98,6 +100,7 @@ export function isAiReport(value: unknown): value is AiReport {
 export function isAiEvent(value: unknown): value is AiEvent {
   if (!isObject(value)) return false
   if (value.type === 'error') return typeof value.error === 'string'
+  if (value.type === 'log') return (value.level === 'info' || value.level === 'warning') && typeof value.message === 'string'
   if (value.type === 'progress') return (value.phase === 'read' || value.phase === 'compare')
     && typeof value.completed === 'number' && typeof value.total === 'number'
   if (value.type !== 'report' || !isAiReport(value.report) || !isObject(value.coverage)) return false

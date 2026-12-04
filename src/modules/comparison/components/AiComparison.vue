@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef } from 'vue'
-import { ChevronDown, ChevronRight, LoaderCircle, Settings2, Sparkles, X } from 'lucide-vue-next'
+import { ChevronDown, ChevronRight, List, LoaderCircle, Settings2, Sparkles, X } from 'lucide-vue-next'
 import { runAiComparison } from '@/platform/aiComparisonClient'
 import { aiInputBudget, inputBytes, maxAiRequestBytes, type AiCoverage, type AiEvent, type AiMetric, type AiProvider, type AiReport } from '@/platform/aiProtocol'
 import { aiMetricLabels, buildAiInput, type AiStepEvidence } from '../aiInput'
@@ -10,6 +10,7 @@ const props = defineProps<{ sessions: ComparisonSession[]; baselineId?: string; 
 const emit = defineEmits<{ settings: []; step: [evidence: AiStepEvidence, opener: HTMLElement] }>()
 
 type Snapshot = ReturnType<typeof buildAiInput>
+type LogEntry = { time: Date; level: 'info' | 'warning' | 'error'; message: string }
 const preview = shallowRef<{ snapshot: Snapshot; provider: AiProvider; key: string }>()
 const report = shallowRef<{ snapshot: Snapshot; report: AiReport; coverage: AiCoverage; provider: AiProvider; key: string }>()
 const progress = shallowRef<Extract<AiEvent, { type: 'progress' }>>()
@@ -22,6 +23,9 @@ const evidenceOpen = ref('')
 const openedRaw = ref(new Set<string>())
 const confirmHeading = ref<HTMLElement>()
 const newButton = ref<HTMLButtonElement>()
+const logOpen = ref(false)
+const runLog = ref<LogEntry[]>([])
+const logViewport = ref<HTMLElement>()
 let request: AbortController | undefined
 const identities = new WeakMap<ComparisonSession['session'], number>()
 let nextIdentity = 0
@@ -40,6 +44,25 @@ const shownMetrics = computed(() => {
 })
 const metricsById = computed(() => new Map(report.value?.snapshot.input.metrics.map((item) => [item.id, item])))
 const numbers = new Intl.NumberFormat('zh-CN')
+const logTime = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+
+async function scrollLogToEnd() {
+  await nextTick()
+  const viewport = logViewport.value
+  if (logOpen.value && viewport) viewport.scrollTop = viewport.scrollHeight
+}
+
+function addLog(level: LogEntry['level'], message: string) {
+  const viewport = logViewport.value
+  const following = viewport && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 24
+  runLog.value.push({ time: new Date(), level, message })
+  if (logOpen.value && following) void scrollLogToEnd()
+}
+
+function toggleLog() {
+  logOpen.value = !logOpen.value
+  if (logOpen.value) void scrollLogToEnd()
+}
 
 function display(value: number | null, unit: AiMetric['unit'], signed = false) {
   if (value === null) return '未提供'
@@ -81,28 +104,42 @@ async function generate() {
   failed.value = false
   message.value = ''
   progress.value = undefined
+  runLog.value = []
+  addLog('info', `已提交 ${chosen.snapshot.input.sessions.length} 条会话。`)
   preview.value = undefined
   try {
     const input = { ...chosen.snapshot.input, taskGoal: taskGoal.value.trim() || undefined }
-    const result = await runAiComparison(chosen.provider, input, controller.signal, (event) => { if (request === controller) progress.value = event })
+    const result = await runAiComparison(chosen.provider, input, controller.signal, (event) => {
+      if (request !== controller || controller.signal.aborted) return
+      if (event.type === 'progress') progress.value = event
+      else addLog(event.level, event.message)
+    })
     if (controller.signal.aborted) return
-    if (chosen.key !== scopeKey.value) { message.value = '分析范围已变化，请按当前选择重新分析。'; return }
+    if (chosen.key !== scopeKey.value) {
+      message.value = '分析范围已变化，请按当前选择重新分析。'
+      addLog('warning', '报告已返回，但分析范围已变化。')
+      return
+    }
     report.value = { ...chosen, report: result.report, coverage: result.coverage }
     metricOpen.value = ''
     evidenceOpen.value = ''
+    addLog('info', '报告已生成。')
   } catch (error) {
     if (controller.signal.aborted) return
     failed.value = true
     message.value = error instanceof Error ? error.message : '分析失败。'
+    addLog('error', message.value)
   } finally {
     if (request === controller) { running.value = false; request = undefined }
   }
 }
 
 function cancel() {
-  request?.abort()
+  if (!request || request.signal.aborted) return
+  request.abort()
   failed.value = false
   message.value = '已取消分析。'
+  addLog('info', message.value)
 }
 
 function openStep(id: string, event: MouseEvent) {
@@ -122,6 +159,7 @@ onBeforeUnmount(() => request?.abort())
   <section class="ai-comparison" aria-label="AI 分析">
     <div class="ai-actions">
       <button type="button" class="button secondary" @click="emit('settings')"><Settings2 :size="15" /> 模型设置</button>
+      <button type="button" class="button secondary" aria-controls="ai-run-log" :aria-expanded="logOpen" @click="toggleLog"><List :size="15" /> 分析日志</button>
       <button ref="newButton" type="button" class="button primary" :disabled="!canAnalyze || running" :aria-expanded="!!preview" @click="prepare"><Sparkles :size="15" /> 新建分析</button>
     </div>
     <p v-if="!canAnalyze" class="comparison-empty">至少勾选 2 条会话才能分析。</p>
@@ -152,6 +190,14 @@ onBeforeUnmount(() => request?.abort())
       <button type="button" class="button secondary" @click="cancel">取消分析</button>
     </div>
     <p v-if="message" class="ai-status" :class="{ 'ai-failure': failed }" :role="failed ? 'alert' : 'status'">{{ message }}</p>
+    <div v-show="logOpen" id="ai-run-log" ref="logViewport" class="ai-run-log" role="log" aria-label="本次分析日志" tabindex="0">
+      <p v-if="!runLog.length">暂无分析日志。</p>
+      <ol v-else>
+        <li v-for="(entry, index) in runLog" :key="index" :class="`ai-log-${entry.level}`">
+          <time :datetime="entry.time.toISOString()">{{ logTime.format(entry.time) }}</time><span>{{ entry.message }}</span>
+        </li>
+      </ol>
+    </div>
     <template v-if="report">
       <p v-if="report.key !== scopeKey" class="ai-status" role="status">分析范围已变化。此报告对应 {{ [...report.snapshot.names.keys()].join('、') }}，以 {{ report.snapshot.input.baseline }} 为基准。</p>
       <p>{{ report.report.summary.text }}</p>
