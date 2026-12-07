@@ -36,6 +36,8 @@ src/
 
 工作区将对比页的工具或异常条件传给单会话页。工具条件用 `undefined` 表示全量，用 `null` 表示未命名工具。将导入记录写入分组、从历史移除会话均使用跨两个对象仓库的 IndexedDB 事务。
 
+历史和详情的重命名通过 `library` 更新同一条 IndexedDB 会话记录的标题。分组通过会话 ID 引用该记录，归档使用当前标题和原始内容。
+
 AI 分析复用 `comparison` 的指标和选中范围，浏览器通过 `platform` 把确认后的输入交给本机 Node API。模型配置历史存到本机 SQLite，由服务端加密保存手动输入的凭据。浏览器仅持久化当前配置 ID，发送时携带确认过的配置版本。工作区消费 STEP 证据事件，并通过 `trace` 的公开入口打开详情抽屉。 [AI 对比设计](requirements/ai-session-comparison/DESIGN.md)
 
 边界测试检查跨模块内部导入、反向依赖、前端导入服务端源码及循环依赖。[测试实现](../tests/integration/architecture/frontendBoundaries.test.ts)

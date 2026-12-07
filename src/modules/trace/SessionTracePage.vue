@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, ref, toRef } from 'vue'
-import { ArrowLeft, CalendarClock, ChartSpline, ChevronDown, ChevronsDown, ChevronsUp, Download, FileJson2, FileText, FileUp, Filter, Info, LayoutGrid, List, Search, X } from 'lucide-vue-next'
+import { ArrowLeft, CalendarClock, ChartSpline, ChevronDown, ChevronsDown, ChevronsUp, Download, FileJson2, FileText, FileUp, Filter, Info, LayoutGrid, List, Pencil, Search, X } from 'lucide-vue-next'
 import { countTraceSteps, groupTraceSteps, isExecutionStepGroup, summarizeTraceStepGroups } from '@/domain/trace/stepGroups'
 import { buildTaskPhases, taskPhaseForStep, type TraceTaskPhase } from '@/domain/trace/taskPhases'
 import { buildDurationTimeline } from '@/domain/trace/durationTimeline'
@@ -19,11 +19,11 @@ const props = defineProps<{
   trace: SessionTrace
   initialTimeline?: TimelineFilter
   fromGroup: boolean
-  canExport: boolean
+  isStored: boolean
   canImport: boolean
   error?: string
 }>()
-const emit = defineEmits<{ back: []; export: []; import: [] }>()
+const emit = defineEmits<{ back: []; export: []; import: []; rename: [opener: HTMLButtonElement] }>()
 const trace = toRef(props, 'trace')
 const SessionProcess = defineAsyncComponent(() => import('./components/SessionProcess.vue'))
 
@@ -46,6 +46,7 @@ const sessionViews = [
 ] as const
 const sessionScroll: Partial<Record<typeof sessionView.value, number>> = {}
 const traceHeading = ref<HTMLElement>()
+const renameButton = ref<HTMLButtonElement>()
 
 const viewLabel = computed(() => sessionViews.find(({ id }) => id === sessionView.value)?.label)
 defineExpose({ viewLabel })
@@ -224,13 +225,16 @@ onMounted(() => {
   <section class="workspace-header">
     <span class="file-icon"><component :is="trace.format === 'harmonybot-markdown' ? FileText : FileJson2" :size="20" /></span>
     <div class="file-heading">
-      <h2 ref="traceHeading" tabindex="-1">{{ trace.title }}</h2>
+      <div class="trace-title">
+        <h2 ref="traceHeading" tabindex="-1">{{ trace.title }}</h2>
+        <button v-if="isStored" ref="renameButton" class="table-icon" type="button" title="重命名会话" aria-label="重命名会话" @click="renameButton && emit('rename', renameButton)"><Pencil :size="14" /></button>
+      </div>
       <p class="session-meta"><span>{{ traceFormat }}</span><span>{{ trace.fileName }}</span><span v-if="trace.metadata.model">{{ [trace.metadata.provider, trace.metadata.model].filter(Boolean).join('/') }}</span><span v-if="formattedSessionStart"><CalendarClock :size="13" /> {{ formattedSessionStart }}</span></p>
     </div>
     <div class="workspace-actions">
         <button v-if="fromGroup" class="button secondary" @click="emit('back')"><ArrowLeft :size="15" /> 返回分组</button>
         <button v-else class="button secondary" @click="emit('back')"><ArrowLeft :size="15" /> 返回历史</button>
-        <button v-if="canExport" class="button secondary" type="button" @click="emit('export')"><Download :size="15" /> 导出会话</button>
+        <button v-if="isStored" class="button secondary" type="button" @click="emit('export')"><Download :size="15" /> 导出会话</button>
         <button v-if="canImport" class="button primary" type="button" @click="emit('import')"><FileUp :size="15" /> 导入会话</button>
     </div>
   </section>

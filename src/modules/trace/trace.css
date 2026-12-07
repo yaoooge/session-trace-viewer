@@ -1,6 +1,8 @@
 .workspace-header { padding: 17px 24px 12px; max-width: 1244px; margin: auto; display: flex; align-items: center; gap: 12px; }
 
 .file-heading { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.trace-title { display: flex; align-items: center; gap: 8px; }
+.trace-title h2 { min-width: 0; }
 
 .session-meta { display: flex; gap: 3px 9px; flex-wrap: wrap; align-items: center; margin: 4px 0 0; color: var(--muted); font-size: 12px; }
 .session-meta span { display: inline-flex; align-items: center; gap: 4px; overflow-wrap: anywhere; }

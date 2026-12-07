@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { ChartNoAxesColumnIncreasing, ChevronRight, History, PanelsTopLeft, Settings2, Workflow } from 'lucide-vue-next'
 import type { SessionTrace } from '@/domain/trace/types'
-import { ImportDrawer, SessionGroupDialog, SessionGroups, SessionHistory, useSessionLibrary, type StoredSession } from '@/modules/library'
+import { ImportDrawer, SessionGroupDialog, SessionGroups, SessionHistory, SessionRenameDialog, useSessionLibrary, type StoredSession } from '@/modules/library'
 import { AiProviderDialog, SessionComparison, useSessionComparison, type AiStepEvidence } from '@/modules/comparison'
 import { SessionTracePage, TraceDetailPanel, type TimelineFilter } from '@/modules/trace'
 import { getAiProvider } from '@/platform/aiComparisonClient'
@@ -15,6 +15,8 @@ const trace = shallowRef<SessionTrace>()
 const traceVisit = ref(0)
 const tracePage = ref<InstanceType<typeof SessionTracePage>>()
 const initialTimeline = shallowRef<TimelineFilter>()
+const pendingRename = shallowRef<StoredSession>()
+let renameOpener: HTMLButtonElement | undefined
 const aiProvider = shallowRef<AiProvider>()
 const openAiSettingsOnLoad = new URLSearchParams(window.location.search).get('ai-settings') === '1'
 const aiSettingsOpen = ref(false)
@@ -52,7 +54,7 @@ const {
   historySelection, error, importOpen, importGroup, importedPaths, loading, sessionIdLoading,
   sessionIdError, groupImportError, groupBusy, groupDialog, groupDialogMode, groupDialogError,
   groupSelection, removedMember, removeDialog, pendingRemoval, removing,
-  openImport, loadFile, loadSessionId, readStoredTrace, exportSession, renameStored, requestRemoval,
+  openImport, loadFile, loadSessionId, readStoredTrace, exportSession, renameStored, renameFromHistory, requestRemoval,
   removeStored, openGroupDialog, closeGroupDialog, saveGroup, joinGroup, deleteGroup,
   addGroupMembers, setBaseline, removeMember, undoRemoveMember,
 } = useSessionLibrary({
@@ -127,6 +129,18 @@ function returnFromTrace() {
 function exportActiveSession() {
   if (activeSession.value) exportSession(activeSession.value)
 }
+
+function requestActiveRename(opener: HTMLButtonElement) {
+  if (!activeSession.value) return
+  renameOpener = opener
+  pendingRename.value = activeSession.value
+}
+
+function closeActiveRename() {
+  pendingRename.value = undefined
+  renameOpener?.focus({ preventScroll: true })
+  renameOpener = undefined
+}
 </script>
 
 <template>
@@ -174,7 +188,7 @@ function exportActiveSession() {
       :error="importOpen ? '' : error"
       @open="openStored($event)"
       @export="exportSession"
-      @rename="renameStored"
+      @rename="renameFromHistory"
       @remove="requestRemoval"
       @add-to-group="openGroupDialog('choose', $event)"
       @import="openImport()"
@@ -217,17 +231,19 @@ function exportActiveSession() {
       :trace="trace"
       :initial-timeline="initialTimeline"
       :from-group="section === 'groups' && !!activeGroup"
-      :can-export="!!activeSession"
+      :is-stored="!!activeSession"
       :can-import="section === 'history'"
       :error="importOpen ? '' : error"
       @back="returnFromTrace"
       @export="exportActiveSession"
+      @rename="requestActiveRename"
       @import="openImport()"
     />
     </main>
 
     <AiProviderDialog v-model:open="aiSettingsOpen" v-model:provider="aiProvider" />
     <TraceDetailPanel :selection="aiStep" @close="closeAiStep" />
+    <SessionRenameDialog v-if="pendingRename" :session="pendingRename" :save="renameStored" @closed="closeActiveRename" />
 
     <ImportDrawer v-model="importOpen" :group="importGroup" :sessions="storedSessions" :file-busy="loading" :database-busy="sessionIdLoading" :history-busy="groupBusy" :file-error="error" :database-error="sessionIdError" :history-error="groupImportError" :imported-paths="importedPaths" @file="loadFile" @session-id="loadSessionId" @add-sessions="addGroupMembers" />
     <SessionGroupDialog

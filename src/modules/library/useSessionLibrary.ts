@@ -259,11 +259,17 @@ export function useSessionLibrary(navigation: LibraryNavigation) {
   async function renameStored(session: StoredSession, title: string) {
     const normalizedTitle = title.trim()
     if (!normalizedTitle || normalizedTitle === session.title) return
+    await renameStoredSession(session.id, normalizedTitle)
+    storedSessions.value = storedSessions.value.map((entry) =>
+      entry.id === session.id ? { ...entry, title: normalizedTitle } : entry,
+    )
+    navigation.renamed(session.id, normalizedTitle)
+  }
+
+  async function renameFromHistory(session: StoredSession, title: string) {
     error.value = ''
     try {
-      await renameStoredSession(session.id, normalizedTitle)
-      storedSessions.value = await readSessions()
-      navigation.renamed(session.id, normalizedTitle)
+      await renameStored(session, title)
     } catch (cause) {
       error.value = cause instanceof Error ? cause.message : String(cause)
     }
@@ -354,7 +360,7 @@ export function useSessionLibrary(navigation: LibraryNavigation) {
     historySelection, error, importOpen, importGroup, importedPaths, loading, sessionIdLoading,
     sessionIdError, groupImportError, groupBusy, groupDialog, groupDialogMode, groupDialogError,
     groupSelection, removedMember, removeDialog, pendingRemoval, removing,
-    openImport, loadFile, loadSessionId, readStoredTrace, exportSession, renameStored, requestRemoval,
+    openImport, loadFile, loadSessionId, readStoredTrace, exportSession, renameStored, renameFromHistory, requestRemoval,
     removeStored, openGroupDialog, closeGroupDialog, saveGroup, joinGroup, deleteGroup,
     addGroupMembers, setBaseline, removeMember, undoRemoveMember,
   }
