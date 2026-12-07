@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs'
 import { aiInputBudget, inputBytes, isAiReport, isObject, type AiCoverage, type AiEvent, type AiInput, type AiLocation, type AiMetric, type AiReport, type AiSession } from '../../src/platform/aiProtocol.js'
-import { AiError, chat, type ModelConfig } from './model.js'
+import { AiError, chat, ChatOutputLimitError, type ModelConfig } from './model.js'
 
 const prompts = [...readFileSync(new URL('../../docs/requirements/ai-session-comparison/PROMPT.md', import.meta.url), 'utf8').matchAll(/^```text\n([\s\S]*?)^```/gm)].map(([, text]) => text.trim())
 const [reportPrompt, segmentPrompt] = prompts
 const maxSegments = 64
+const segmentOutputTokens = 1500
+const segmentRetryTokenLimit = 4096
 
 function isLocation(value: unknown): value is AiLocation {
   return isObject(value) && typeof value.id === 'string' && typeof value.pointer === 'string' && value.pointer.length <= 400
@@ -148,7 +150,17 @@ export async function analyze(config: ModelConfig, input: AiInput, signal: Abort
     send({ type: 'log', level: 'info', message: `正在读取${segmentLabel}。` })
     try {
       const ids = new Set(segment.locations.map(({ id }) => id))
-      const response = await chat(config, segmentPrompt, JSON.stringify({ taskGoal: input.taskGoal, ...segment }), signal, 1500)
+      const payload = JSON.stringify({ taskGoal: input.taskGoal, ...segment })
+      const response = await chat(config, segmentPrompt, payload, signal, segmentOutputTokens).catch((error: unknown) => {
+        if (!(error instanceof ChatOutputLimitError)) throw error
+        signal.throwIfAborted()
+        // Use UTF-8 bytes as a conservative input estimate and reserve room for message framing.
+        const availableTokens = config.contextTokens - Buffer.byteLength(segmentPrompt) - Buffer.byteLength(payload) - 128
+        const retryTokens = Math.min(segmentRetryTokenLimit, availableTokens)
+        if (retryTokens <= segmentOutputTokens) throw error
+        send({ type: 'log', level: 'warning', message: `${segmentLabel}已触及输出上限，将以 ${retryTokens} Token 重试一次。${error.message}` })
+        return chat(config, segmentPrompt, payload, signal, retryTokens)
+      })
       const findings = segmentFindings(response, ids)
       results.push({ id: segment.id, session: segment.session, findings })
       for (const id of ids) allowed.add(id)

@@ -8,6 +8,10 @@ export class AiError extends Error {
   constructor(message: string, readonly status = 400) { super(message) }
 }
 
+export class ChatOutputLimitError extends AiError {
+  constructor(message: string) { super(message, 502) }
+}
+
 export interface ModelConfig extends Omit<AiProvider, 'id' | 'revision'> { apiKey?: string }
 
 const nonPublic = new BlockList()
@@ -147,7 +151,9 @@ export function readChatContent(reply: unknown, status: number, maxTokens: numbe
     if (hasText(message.refusal)) diagnostics.push('有拒答字段')
     if (Array.isArray(message.tool_calls) && message.tool_calls.length) diagnostics.push('有工具调用字段')
   }
-  throw new AiError(`模型未返回可用内容（${diagnostics.join('，')}）。`, 502)
+  const diagnostic = `模型未返回可用内容（${diagnostics.join('，')}）。`
+  if (reason === 'length') throw new ChatOutputLimitError(diagnostic)
+  throw new AiError(diagnostic, 502)
 }
 
 export async function chat(config: ModelConfig, system: string, input: string, signal: AbortSignal, maxTokens: number) {

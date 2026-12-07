@@ -31,23 +31,43 @@ describe('AI comparison', () => {
     expect(segments.filter(({ locations }) => locations.some(({ id }) => id === 'E-A-1'))).toHaveLength(1)
   })
 
-  it('reports incomplete coverage and verifies references against only available evidence', async () => {
-    vi.mocked(chat).mockReset().mockImplementation(async (_config, _prompt, raw) => {
+  it.each([
+    { name: 'recovers coverage when the segment returns content on retry', finish: 'length', recovered: true, limits: [1500, 4096] },
+    { name: 'reports the missing segment when the retry also runs out of tokens', finish: 'length', recovered: false, limits: [1500, 4096] },
+    { name: 'reports an empty response with a different finish reason without retrying', finish: 'stop', recovered: false, limits: [1500] },
+  ])('$name', async ({ finish, recovered, limits }) => {
+    const missing = recovered ? [] : ['A-2']
+    vi.mocked(chat).mockReset().mockImplementation(async (_config, _prompt, raw, _signal, maxTokens) => {
       const payload = JSON.parse(raw)
       if (!payload.content) {
-        expect(payload.coverage.missing).toContain('A-2')
+        expect(payload.coverage.missing).toEqual(missing)
+        expect(payload.coverage.completed).toBe(payload.coverage.total - missing.length)
         expect(payload.excerpts.some((item: { content: string }) => item.content.includes('首条'))).toBe(true)
+        expect(payload.results[0].findings[0].evidenceIds).toEqual(['E-A-1'])
         return JSON.stringify(report)
       }
-      if (payload.id === 'A-2') return readChatContent({ choices: [{ finish_reason: 'length', message: { content: null, reasoning_content: 'private-fixture-text' } }], usage: { completion_tokens: 1500 } }, 200, 1500)
+      if (payload.id === 'A-2' && (!recovered || maxTokens === 1500)) {
+        return readChatContent({
+          choices: [{ finish_reason: finish, message: { content: null, reasoning_content: 'private-fixture-text' } }],
+          usage: { completion_tokens: maxTokens },
+        }, 200, maxTokens)
+      }
       return JSON.stringify({ findings: payload.locations.length ? [{ text: '首条', evidenceIds: ['E-A-1', 'fabricated'] }] : [] })
     })
     const events: AiEvent[] = []
     await analyze(model, input('首条\n' + '数据段\n'.repeat(170)), new AbortController().signal, (event) => events.push(event))
     const result = events.at(-1)
-    expect(result).toMatchObject({ type: 'report', coverage: { segmented: true, missing: ['A-2'], checked: ['E-A-1'] } })
-    const failure = events.find((event) => event.type === 'log' && event.level === 'warning')
-    expect(failure).toMatchObject({ type: 'log', message: expect.stringMatching(/第 2 \/ \d+ 段读取失败.*HTTP 200.*finish_reason=length.*实际输出 1500 Token.*有推理字段/) })
+    expect(result).toMatchObject({ type: 'report', coverage: { segmented: true, missing, checked: ['E-A-1'] } })
+    const segmentCalls = vi.mocked(chat).mock.calls.filter(([, , raw]) => JSON.parse(raw).id === 'A-2')
+    expect(segmentCalls.map(([, , , , maxTokens]) => maxTokens)).toEqual(limits)
+    expect(new Set(segmentCalls.map(([, , raw]) => raw)).size).toBe(1)
+    const reads = events.filter((event) => event.type === 'progress' && event.phase === 'read')
+    expect(chat).toHaveBeenCalledTimes(reads.length + limits.length)
+    const warnings = events.flatMap((event) => event.type === 'log' && event.level === 'warning' ? [event.message] : [])
+    expect(warnings).toHaveLength(limits.length - 1 + missing.length)
+    expect(warnings[0]).toContain(`finish_reason=${finish}，输出上限 1500 Token，实际输出 1500 Token，message.content=null，有推理字段`)
+    if (finish === 'length') expect(warnings[0]).toContain('以 4096 Token 重试一次')
+    if (!recovered) expect(warnings.at(-1)).toMatch(/第 2 \/ \d+ 段读取失败/)
     expect(JSON.stringify(events)).not.toContain('private-fixture-text')
   })
 
