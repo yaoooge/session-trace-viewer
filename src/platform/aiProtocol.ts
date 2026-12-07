@@ -1,8 +1,10 @@
+const defaultContextTokens = 65_536
+
 export const providerPresets = {
-  deepseek: { label: 'DeepSeek', url: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
-  glm: { label: 'GLM', url: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.7' },
-  kimi: { label: 'Kimi', url: 'https://api.moonshot.cn/v1', model: 'kimi-k2-0905-preview' },
-  custom: { label: '自定义 URL', url: '', model: '' },
+  deepseek: { label: 'DeepSeek', url: 'https://api.deepseek.com/v1', model: 'deepseek-chat', contextTokens: defaultContextTokens },
+  glm: { label: 'GLM', url: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.7', contextTokens: defaultContextTokens },
+  kimi: { label: 'Kimi', url: 'https://api.kimi.com/coding/v1', model: 'k3', contextTokens: 1_000_000 },
+  custom: { label: '自定义 URL', url: '', model: '', contextTokens: defaultContextTokens },
 } as const
 
 export type ProviderKind = keyof typeof providerPresets

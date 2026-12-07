@@ -51,7 +51,7 @@ const metrics = {
 const presets = {
   deepseek: { name: 'DeepSeek', url: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
   glm: { name: 'GLM', url: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.5' },
-  kimi: { name: 'Kimi', url: 'https://api.moonshot.cn/v1', model: 'kimi-k2-0905-preview' },
+  kimi: { name: 'Kimi', url: 'https://api.kimi.com/coding/v1', model: 'k3' },
   custom: { name: '自定义 URL', url: 'http://127.0.0.1:11434/v1', model: '' },
 }
 

@@ -12,7 +12,7 @@ const opener = ref<HTMLElement>()
 const kind = ref<ProviderKind>('deepseek')
 const url = ref<string>(providerPresets.deepseek.url)
 const model = ref<string>(providerPresets.deepseek.model)
-const contextTokens = ref(65_536)
+const contextTokens = ref<number>(providerPresets.deepseek.contextTokens)
 const apiKey = ref('')
 const consentedHttpUrl = ref('')
 const remoteHttp = computed(() => kind.value === 'custom' && isRemoteHttpModelUrl(url.value))
@@ -37,10 +37,11 @@ let visit = 0
 function loadForm(current?: AiProvider) {
   editing.value = current
   kind.value = current?.kind ?? 'deepseek'
-  url.value = current?.url ?? providerPresets[kind.value].url
+  const preset = providerPresets[kind.value]
+  url.value = current?.url ?? preset.url
   consentedHttpUrl.value = current?.allowInsecureHttp ? current.url : ''
-  model.value = current?.model ?? providerPresets[kind.value].model
-  contextTokens.value = current?.contextTokens ?? 65_536
+  model.value = current?.model ?? preset.model
+  contextTokens.value = current?.contextTokens ?? preset.contextTokens
   apiKey.value = ''
   message.value = ''
   failed.value = false
@@ -81,8 +82,10 @@ function chooseSaved(event: Event) {
 }
 
 function preset() {
-  url.value = providerPresets[kind.value].url
-  model.value = providerPresets[kind.value].model
+  const defaults = providerPresets[kind.value]
+  url.value = defaults.url
+  model.value = defaults.model
+  contextTokens.value = defaults.contextTokens
   consentedHttpUrl.value = ''
   apiKey.value = ''
 }

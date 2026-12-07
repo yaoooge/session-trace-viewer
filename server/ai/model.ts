@@ -37,7 +37,9 @@ export function parseModel(value: unknown, previous?: ModelConfig): ModelConfig 
   }
   const { apiKey } = value
   if (apiKey !== undefined && (typeof apiKey !== 'string' || apiKey.length > 4096 || /[\x00-\x1f\x7f]/.test(apiKey))) throw new AiError('API Key 格式无效。')
-  const rawUrl = value.kind === 'custom' ? value.url : providerPresets[value.kind].url
+  const savedUrl = previous?.kind === value.kind ? previous.url : undefined
+  const presetUrl = value.url === savedUrl && savedUrl ? savedUrl : providerPresets[value.kind].url
+  const rawUrl = value.kind === 'custom' ? value.url : presetUrl
   if (typeof rawUrl !== 'string' || rawUrl.length > 2048) throw new AiError('接口 URL 无效。')
   let url: URL
   try { url = new URL(rawUrl) } catch { throw new AiError('接口 URL 无效。') }
@@ -55,14 +57,22 @@ export function parseModel(value: unknown, previous?: ModelConfig): ModelConfig 
   url.pathname = url.pathname.replace(/\/+$/, '')
   if (!url.pathname.endsWith('/chat/completions')) url.pathname += '/chat/completions'
   const endpoint = url.toString()
-  const savedKey = previous?.kind === value.kind && previous.url === endpoint ? previous.apiKey : undefined
+  if (value.kind === 'kimi' && value.url !== undefined && value.url !== rawUrl && value.url !== endpoint) {
+    throw new AiError('Kimi 预设地址已更新，请刷新页面后重新选择服务商。')
+  }
+  const savedKey = savedUrl === endpoint ? previous?.apiKey : undefined
   return { kind: value.kind, model: value.model.trim(), url: endpoint, contextTokens: value.contextTokens,
     allowInsecureHttp: remoteHttp, apiKey: apiKey?.trim() || savedKey }
 }
 
 function chatResponse(config: ModelConfig, body: string, signal: AbortSignal): Promise<{ status: number; payload: unknown }> {
   const url = new URL(config.url)
-  const envKey = { deepseek: 'DEEPSEEK_API_KEY', glm: 'GLM_API_KEY', kimi: 'MOONSHOT_API_KEY', custom: 'VIEWER_AI_API_KEY' }[config.kind]
+  const envKey = {
+    deepseek: 'DEEPSEEK_API_KEY',
+    glm: 'GLM_API_KEY',
+    kimi: url.hostname === 'api.kimi.com' ? 'KIMI_API_KEY' : 'MOONSHOT_API_KEY',
+    custom: 'VIEWER_AI_API_KEY',
+  }[config.kind]
   const apiKey = config.apiKey || process.env[envKey]
   const timeout = AbortSignal.timeout(120_000)
   const request = url.protocol === 'https:' ? httpsRequest : httpRequest

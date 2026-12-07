@@ -73,6 +73,8 @@ Session 使用本组会话的 `A`、`B` 等别名，步骤和指标用应用生�
 
 完整输入和分段输入共享同一套证据 ID。终稿使用 `session-compare.v2`，中间提取采用独立指令。服务端校验结构、字段长度和引用，终稿校验失败时按错误类型重试一次。报表随页面生命周期保存。发起分析时锁定确认过的模型版本，确保配置更新后需要重新确认目标。
 
+新建 Kimi 预设使用会员提供的 Kimi Code API Key，默认接口 `https://api.kimi.com/coding/v1`、Model ID `k3` 和 1,000,000 Token 上下文。也可通过 `KIMI_API_KEY` 提供凭据。已有 Kimi 开放平台配置继续使用原地址和凭据，环境变量为 `MOONSHOT_API_KEY`。新建开放平台配置可选「自定义 URL」，填 `https://api.moonshot.cn/v1` 和开放平台的 Model ID，例如 `kimi-k3`。 [Kimi Code 文档](https://www.kimi.com/code/docs/) · [开放平台 K3 文档](https://platform.kimi.com/docs/guide/kimi-k3-quickstart)
+
 ## 5. 验收与体验
 
 - A/B 完整输入包含对话及工具结果，确认视图的目标与实际发出的内容一致。Model ID 可编辑，固定探测不携带 Session。

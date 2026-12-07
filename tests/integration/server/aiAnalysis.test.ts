@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { analyze, segmentSessions } from '../../../server/ai/analyze'
 import { chat, parseModel, readChatContent } from '../../../server/ai/model'
-import { inputBytes, type AiEvent, type AiInput } from '../../../src/platform/aiProtocol'
+import { inputBytes, providerPresets, type AiEvent, type AiInput } from '../../../src/platform/aiProtocol'
 
 vi.mock('../../../server/ai/model', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../../server/ai/model')>(),
@@ -99,6 +99,21 @@ describe('AI comparison', () => {
   it('normalizes a compatible endpoint and rejects internal custom addresses', () => {
     expect(model.url).toBe('http://127.0.0.1:4182/v1/chat/completions')
     expect(() => parseModel({ ...model, url: 'https://192.168.1.1/v1' })).toThrow('内部地址')
+  })
+
+  it('uses the Kimi Code endpoint for new presets and keeps an explicitly selected saved Moonshot endpoint', () => {
+    const draft = { kind: 'kimi', ...providerPresets.kimi } as const
+    const previous = {
+      ...draft, url: 'https://api.moonshot.cn/v1/chat/completions', model: 'kimi-k3',
+      contextTokens: 65_536, apiKey: 'fixture-key',
+    }
+    expect(parseModel(draft, previous)).toMatchObject({
+      url: 'https://api.kimi.com/coding/v1/chat/completions', model: 'k3', contextTokens: 1_000_000, apiKey: undefined,
+    })
+    expect(parseModel({ ...previous, contextTokens: 32_768, apiKey: '' }, previous)).toMatchObject({
+      url: previous.url, contextTokens: 32_768, apiKey: 'fixture-key',
+    })
+    expect(() => parseModel({ ...draft, url: previous.url })).toThrow('Kimi 预设地址已更新')
   })
 
   it('requires explicit opt-in for a custom public HTTP endpoint', () => {

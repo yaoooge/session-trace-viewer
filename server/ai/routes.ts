@@ -18,8 +18,8 @@ function referencedModel(value: unknown, withKey = false) {
 }
 
 function readModelDraft(value: unknown) {
-  const model = parseModel(value)
   const previous = referencedModel(value)
+  const model = parseModel(value, previous)
   if (!model.apiKey && previous?.kind === model.kind && previous.url === model.url) {
     return { model: parseModel(value, referencedModel(value, true)), previous }
   }
