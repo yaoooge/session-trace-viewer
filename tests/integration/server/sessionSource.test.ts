@@ -69,7 +69,7 @@ describe('session source', () => {
     `)
     vi.stubEnv('OPENCODE_DB_PATH', defaultDb)
 
-    expect(listDatabaseSessions().sessions).toMatchObject([{ id: 'ses_shared', title: 'Default session' }])
+    expect(listDatabaseSessions().sessions).toMatchObject([{ id: 'ses_shared', title: 'Default session', directory: null }])
     expect(listDatabaseSessions(customDb, '自定义').sessions.map(({ id }) => id)).toEqual(['ses_shared', 'ses_older'])
     expect(listDatabaseSessions(customDb, 'RESTORE').sessions).toHaveLength(1)
     expect(listDatabaseSessions(customDb, 'ses_older').sessions).toHaveLength(1)
@@ -91,11 +91,15 @@ describe('session source', () => {
       INSERT INTO session
       SELECT printf('ses_%03d', value), CASE WHEN value <= 62 THEN 'Matched history' ELSE 'Other' END,
         null, 10, CASE WHEN value <= 35 THEN 20 ELSE null END FROM ids;
+      ALTER TABLE session ADD COLUMN directory TEXT;
+      UPDATE session SET directory = '/workspaces/Viewer_%' WHERE id <= 'ses_062';
+      UPDATE session SET directory = '   ' WHERE id = 'ses_064';
     `)
 
-    for (const [query, end] of [['', 65], ['matched', 62]] as const) {
+    for (const [query, end] of [['', 65], ['matched', 62], ['viewer_%', 62]] as const) {
       const first = listDatabaseSessions(databaseFile, query)
       expect(first.sessions).toHaveLength(30)
+      expect(first.sessions[0].directory).toBe('/workspaces/Viewer_%')
       expect(first.nextCursor).toEqual({ id: 'ses_030', updatedAt: 20 })
       const second = listDatabaseSessions(databaseFile, query, first.nextCursor)
       expect(second.nextCursor).toEqual({ id: 'ses_060', updatedAt: null })
@@ -105,6 +109,8 @@ describe('session source', () => {
       const ids = [...first.sessions, ...second.sessions, ...last.sessions].map(({ id }) => id)
       expect(ids).toEqual(Array.from({ length: end }, (_, index) => `ses_${String(index + 1).padStart(3, '0')}`))
     }
+    expect(listDatabaseSessions(databaseFile, 'ses_064').sessions).toMatchObject([{ directory: null }])
+    expect(listDatabaseSessions(databaseFile, 'viewerA').sessions).toEqual([])
   })
 
   it('falls back to SQLite when the OpenCode export contains metadata but no messages', async () => {

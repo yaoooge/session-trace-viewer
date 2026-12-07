@@ -105,14 +105,18 @@ function closeFromBackdrop(event: MouseEvent) {
         <button type="button" :aria-pressed="mode === 'database'" :disabled="busy" @click="mode = 'database'"><Database :size="15" /> OpenCode 数据库</button>
       </div>
       <form v-if="group" v-show="mode === 'history'" id="drawer-history-form" class="drawer-history" @submit.prevent="selected.length && emit('addSessions', selected)">
-        <label class="search-box"><Search :size="15" /><input ref="searchInput" v-model="query" type="search" placeholder="搜索会话名称或 ID" aria-label="搜索历史会话" /></label>
+        <label class="search-box"><Search :size="15" /><input ref="searchInput" v-model="query" type="search" placeholder="搜索标题、目录或 ID" aria-label="搜索历史会话" /></label>
         <p class="picker-count" role="status">{{ visible.length }} 条会话</p>
         <ul v-if="visible.length" class="drawer-picker">
           <li v-for="session in visible" :key="session.id">
             <label class="picker-row" :class="{ 'picker-unavailable': members.has(session.id) }">
               <input v-if="members.has(session.id)" type="checkbox" checked disabled />
               <input v-else v-model="selected" type="checkbox" :value="session.id" :disabled="busy" />
-              <span><strong>{{ session.title }}</strong><small>{{ session.id }} · {{ formatDateTime(session.uploadedAt) }}</small></span>
+              <span>
+                <strong>{{ session.title }}</strong>
+                <small>工作目录 {{ session.directory ?? '未提供' }}</small>
+                <small>{{ session.id }} · {{ formatDateTime(session.uploadedAt) }}</small>
+              </span>
               <small v-if="members.has(session.id)" class="source-tag">已在组内</small>
             </label>
           </li>

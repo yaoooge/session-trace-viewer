@@ -6,13 +6,14 @@
 
 - HarmonyBot 导出的 Markdown session：识别 `thought`、`message_chunk`、`tool_call`、`plan` 等步骤，以及工具输入输出、状态和回合耗时。
 - OpenCode JSON：识别 message/part、reasoning、工具调用、时间戳和 token usage。
-- OpenCode 本地会话：可使用默认来源或指定 SQLite 文件，输入 Session ID，或浏览、按标题搜索并直接打开。默认来源的官方导出不可用或返回空内容时，自动回退到本地 SQLite 数据库。
+- OpenCode 本地会话：可使用默认来源或指定 SQLite 文件，浏览列表并按标题、工作目录或 Session ID 搜索。默认来源的官方导出不可用或返回空内容时，自动回退到本地 SQLite 数据库。
 - OpenCode `todowrite` 任务阶段：在时间线中标记同一待办的步骤，支持按 Task 折叠并汇总耗时、Token 和工具调用；对跨级更新的清单显示为合并区间，不伪造精确边界。
 - STEP 口径：OpenCode 中一组 `step-start … step-finish` 算 1 个 STEP；组内的 tool、reasoning、text 等称为 PART。总览、Task、时间线和历史列表统一使用 STEP 数。
 - STEP 多选：可独立选择多个语义 STEP，汇总其墙钟耗时、Token、工具调用、PART 和异常数。点击列表或耗时图中的 STEP，可在右侧抽屉查看 PART、原始输入输出和 Token。
 - 过程分析：从当前会话统计重复读和命令、diff 与编辑热区、诊断事件与恢复。图表可切换上下文曲线和逐 STEP Token 消耗，并定位到原始步骤。可核对缓存计法时，消耗图支持扣除缓存读。
 - 「历史会话」可打开、重命名或移除已导入的会话，也可以批量将会话加入分组。会话、分组和对比基准均保存在当前浏览器的 IndexedDB 中。
 - 在会话详情页可点标题旁的铅笔图标重命名。新名称会用于历史、分组对比和导出的归档。
+- 会话详情页显示来源记录中的工作目录。浏览 OpenCode 数据库、查看历史或从历史添加会话到分组时，可以按路径片段搜索。
 - 分组对比：可在「分组对比」新建、搜索和编辑分组。从历史会话、文件或 OpenCode 数据库向分组添加会话。组内有至少两条会话时可比较耗时、总 Token、STEP、工具调用和工具异常，会话数量无固定上限。从分组移除会话后仍可在历史中打开。
 - 每组柱以该指标的同口径最大值为 100%，基准有数据时优先采用基准口径。「原始值与基准差」展示原始数值和统计口径。工具差异表可打开筛选后的时间线。
 - 「AI 分析」使用当前勾选和基准生成建议。通过「模型设置」选择 GLM、Kimi、DeepSeek 或 OpenAI 兼容端点，填 Model ID 与上下文窗口，再测试连接并保存。下次可从「已保存模型」切换或更新配置。选择「新建分析」可核对目标和完整记录。只有确认生成报告才会发送会话数据。 [AI 分析设计](docs/requirements/ai-session-comparison/DESIGN.md)

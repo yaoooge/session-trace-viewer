@@ -138,18 +138,19 @@ function openSession(id: string) {
     <p v-if="error" class="session-source-error" role="alert">{{ error }}</p>
     <section v-if="sourceReady" class="session-db-preview" :aria-labelledby="formId + '-recent'">
       <form class="session-browser-search" @submit.prevent="search(query)">
-        <input v-model="query" type="search" :disabled="busy" autocomplete="off" spellcheck="false" placeholder="搜索标题或 Session ID" aria-label="搜索标题或 Session ID" />
+        <input v-model="query" type="search" :disabled="busy" autocomplete="off" spellcheck="false" placeholder="搜索标题、目录或 ID" aria-label="搜索标题、工作目录或 Session ID" />
         <button class="button secondary" type="submit" :disabled="busy || !!listing"><Search :size="15" /> 搜索</button>
         <button v-if="directId" class="button secondary" type="button" :disabled="busy" @click="openSession(directId)"><ArrowRight :size="15" /> 读取 ID</button>
       </form>
       <h3 :id="formId + '-recent'">{{ appliedQuery ? '搜索结果' : '数据库最近会话' }}</h3>
       <p v-if="listing && !result" class="session-db-status" role="status"><LoaderCircle class="spin-icon" :size="13" /> 正在读取会话…</p>
       <template v-if="result">
-        <p class="session-browser-path">{{ result.databasePath }}</p>
+        <p class="session-browser-path">SQLite 文件 {{ result.databasePath }}</p>
         <ul v-if="result.sessions.length" class="session-browser-results">
           <li v-for="session in result.sessions" :key="session.id">
             <button type="button" :disabled="busy" @click="openSession(session.id)">
               <strong>{{ session.title || session.id }}</strong>
+              <small>工作目录 {{ session.directory?.trim() ? session.directory : '未提供' }}</small>
               <small>{{ session.id }} · {{ session.updatedAt === null ? '—' : dateTime.format(session.updatedAt) }}</small>
               <span>{{ grouped ? '导入并加入' : '导入' }} <ArrowRight :size="14" /></span>
             </button>

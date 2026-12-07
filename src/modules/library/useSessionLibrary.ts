@@ -77,6 +77,7 @@ export function useSessionLibrary(navigation: LibraryNavigation) {
       size: source.content === content ? size : new Blob([source.content]).size,
       stepCount: countTraceSteps(parsed.steps),
       content: source.content,
+      directory: parsed.metadata.directory,
       databasePath: databasePath ?? source.databasePath ?? existing?.databasePath,
     }, groupId)
     if (groupId) {
@@ -325,18 +326,22 @@ export function useSessionLibrary(navigation: LibraryNavigation) {
     const previous = sessionsById.value
     return sessions.map((session) => {
       const old = previous.get(session.id)
-      const databasePath = session.databasePath ?? (old?.content === session.content ? old.databasePath : recoverDatabasePath(session))
-      let stepCount = session.stepCount
+      const sameContent = old?.content === session.content ? old : undefined
+      const databasePath = session.databasePath ?? (sameContent ? sameContent.databasePath : recoverDatabasePath(session))
+      let directory = session.directory ?? sameContent?.directory
+      let stepCount = sameContent?.stepCount ?? session.stepCount
       try {
-        stepCount = old?.content === session.content
-          ? old.stepCount
-          : countTraceSteps(parseSession(session.content, session.fileName).steps)
+        if (!sameContent) {
+          const trace = parseSession(session.content, session.fileName)
+          stepCount = countTraceSteps(trace.steps)
+          directory ??= trace.metadata.directory
+        }
       } catch {
         // An unreadable trace still belongs in history with its stored STEP count.
       }
-      return stepCount === session.stepCount && databasePath === session.databasePath
+      return stepCount === session.stepCount && databasePath === session.databasePath && directory === session.directory
         ? session
-        : { ...session, stepCount, databasePath }
+        : { ...session, stepCount, databasePath, directory }
     })
   }
 

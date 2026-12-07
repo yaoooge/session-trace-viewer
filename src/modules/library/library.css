@@ -24,7 +24,7 @@
 .session-browser-results button:hover, .session-browser-results button:focus-visible { background: var(--blue-soft); }
 .session-browser-results strong { font-size: 13px; overflow-wrap: anywhere; }
 .session-browser-results small { grid-column: 1; color: var(--muted); font: 400 11px var(--mono); overflow-wrap: anywhere; }
-.session-browser-results svg { grid-column: 2; grid-row: 1 / span 2; color: var(--blue); }
+.session-browser-results svg { color: var(--blue); }
 .spin-icon { animation: spin .7s linear infinite; }
 
 .group-list { margin: 0; padding: 0; list-style: none; }
@@ -104,7 +104,7 @@
 .import-drawer .session-browser-results button { padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: #fff; }
 .import-drawer .session-browser-results button:hover { background: var(--brand-soft); }
 .import-drawer .session-browser-results li + li { border: 0; margin-top: 6px; }
-.session-browser-results button > span { grid-column: 2; grid-row: 1 / span 2; display: flex; align-items: center; gap: 5px; color: var(--brand-deep); font-size: 12px; white-space: nowrap; }
+.session-browser-results button > span { grid-column: 2; grid-row: 1 / span 3; display: flex; align-items: center; gap: 5px; color: var(--brand-deep); font-size: 12px; white-space: nowrap; }
 .session-browser-pagination { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
 
 @media (max-width: 720px) {

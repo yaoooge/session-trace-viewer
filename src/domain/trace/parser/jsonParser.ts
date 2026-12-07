@@ -252,6 +252,7 @@ export function parseOpenCodeJson(root: unknown, fileName: string): SessionTrace
   const sessionStartMs = timeRange(sessionInfo).startMs ?? firstUserStartMs
   const durationMs = wallClockDurationMs ?? sumStepDurations(steps)
   const title = asString(sessionInfo?.title) ?? asString(sessionInfo?.name) ?? fileName
+  const directory = asString(sessionInfo?.directory)
   const warnings: string[] = []
   if (!steps.length) warnings.push('JSON 可读取，但没有识别出 OpenCode message/part 结构。')
   if (!messageTokens.some((usage) => usage?.source === 'reported') && !steps.some((step) => step.tokens?.source === 'reported')) {
@@ -264,7 +265,7 @@ export function parseOpenCodeJson(root: unknown, fileName: string): SessionTrace
     format: partEntries.length ? 'opencode-json' : 'generic-json',
     metadata: {
       startedAtMs: sessionStartMs,
-      directory: asString(sessionInfo?.directory),
+      directory: directory?.trim() ? directory : undefined,
       model: asString(sessionInfo?.modelID) ?? asString(asRecord(sessionInfo?.model)?.modelID) ?? asString(asRecord(sessionInfo?.model)?.id),
       provider: asString(sessionInfo?.providerID) ?? asString(asRecord(sessionInfo?.model)?.providerID) ?? asString(asRecord(sessionInfo?.model)?.provider),
       agent: asString(sessionInfo?.agent),

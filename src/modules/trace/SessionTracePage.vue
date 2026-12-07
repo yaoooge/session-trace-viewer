@@ -230,6 +230,7 @@ onMounted(() => {
         <button v-if="isStored" ref="renameButton" class="table-icon" type="button" title="重命名会话" aria-label="重命名会话" @click="renameButton && emit('rename', renameButton)"><Pencil :size="14" /></button>
       </div>
       <p class="session-meta"><span>{{ traceFormat }}</span><span>{{ trace.fileName }}</span><span v-if="trace.metadata.model">{{ [trace.metadata.provider, trace.metadata.model].filter(Boolean).join('/') }}</span><span v-if="formattedSessionStart"><CalendarClock :size="13" /> {{ formattedSessionStart }}</span></p>
+      <p class="session-directory">工作目录 <code v-if="trace.metadata.directory">{{ trace.metadata.directory }}</code><span v-else>未提供</span></p>
     </div>
     <div class="workspace-actions">
         <button v-if="fromGroup" class="button secondary" @click="emit('back')"><ArrowLeft :size="15" /> 返回分组</button>

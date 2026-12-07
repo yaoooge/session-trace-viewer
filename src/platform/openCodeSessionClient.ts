@@ -5,6 +5,7 @@ export interface SessionDatabaseSource {
 interface SessionSummary {
   id: string
   title: string | null
+  directory?: string | null
   updatedAt: number | null
 }
 
@@ -17,6 +18,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isSessionSummary(value: unknown): value is SessionSummary {
   return isRecord(value) && typeof value.id === 'string'
     && (typeof value.title === 'string' || value.title === null)
+    && (value.directory === undefined || typeof value.directory === 'string' || value.directory === null)
     && (typeof value.updatedAt === 'number' || value.updatedAt === null)
 }
 

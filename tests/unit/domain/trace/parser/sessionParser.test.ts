@@ -101,7 +101,7 @@ describe('session archive round trip', () => {
   it('restores the original OpenCode source, metadata, timings, tokens and tool data', () => {
     const tokens = { total: 31, input: 10, output: 5, reasoning: 2, cache: { read: 12, write: 2 } }
     const content = JSON.stringify({
-      info: { title: 'Original', time: { created: 100 } },
+      info: { title: 'Original', directory: '/workspaces/Viewer project', time: { created: 100 } },
       messages: [
         { info: { role: 'user', time: { created: 100 } }, parts: [{ type: 'text', text: '运行检查' }] },
         {
@@ -122,7 +122,7 @@ describe('session archive round trip', () => {
     const imported = parseSessionFile(archive, 'renamed-export.session.json')
 
     expect(imported).toEqual({ content, databasePath, trace: { ...parseSession(content, fileName), title } })
-    expect(imported.trace.metadata).toMatchObject({ durationMs: 420, durationSource: 'wall-clock' })
+    expect(imported.trace.metadata).toMatchObject({ directory: '/workspaces/Viewer project', durationMs: 420, durationSource: 'wall-clock' })
     expect(imported.trace.tokens).toMatchObject({ total: 31, reasoning: 2, cacheRead: 12, cacheWrite: 2 })
     expect(imported.trace.steps.map(({ type }) => type)).toEqual(['text', 'step-start', 'tool', 'step-finish'])
     expect(imported.trace.steps[2]).toMatchObject({ durationMs: 120, rawInput: { path: 'demo.txt' }, rawOutput: 'ok' })

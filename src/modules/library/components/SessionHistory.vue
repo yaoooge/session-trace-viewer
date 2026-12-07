@@ -79,7 +79,7 @@ function submitRename(session: StoredSession) {
     </div>
     <section v-else class="panel history-panel">
       <div class="history-tools">
-        <label class="search-box"><Search :size="15" /><input v-model="query" type="search" placeholder="搜索会话名称或文件" aria-label="搜索会话名称或文件" /></label>
+        <label class="search-box"><Search :size="15" /><input v-model="query" type="search" placeholder="搜索会话名称、文件或目录" aria-label="搜索会话名称、文件或目录" /></label>
         <select v-model="source" aria-label="会话来源">
           <option value="">全部来源</option>
           <option v-for="(label, format) in sourceNames" :key="format" :value="format">{{ label }}</option>
@@ -117,6 +117,7 @@ function submitRename(session: StoredSession) {
                   <component :is="session.format === 'harmonybot-markdown' ? FileText : FileJson2" :size="15" /> {{ session.title }}
                 </button>
                 <small>{{ session.fileName }}</small>
+                <small v-if="session.directory">工作目录 {{ session.directory }}</small>
               </th>
               <td><span class="source-tag" :class="session.format">{{ sourceNames[session.format] }}</span></td>
               <td class="history-database">
