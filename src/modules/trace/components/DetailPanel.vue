@@ -5,11 +5,11 @@ import { isBackdropClick } from '@/shared/ui/dialog'
 import PartDetails from './PartDetails.vue'
 import StepDetails from './StepDetails.vue'
 import { isExecutionStepGroup } from '@/domain/trace/stepGroups'
-import { buildStepTokenPoints } from '@/domain/trace/stepTokenUsage'
+import type { StepTokenPoint } from '@/domain/trace/stepTokenUsage'
 import type { TimelineStepEntry } from '../types'
 import type { TraceStep } from '@/domain/trace/types'
 
-const props = defineProps<{ selection?: TimelineStepEntry & { part?: TraceStep } }>()
+const props = defineProps<{ selection?: TimelineStepEntry & { part?: TraceStep }; point?: StepTokenPoint }>()
 const emit = defineEmits<{ close: [] }>()
 
 const dialog = ref<HTMLDialogElement>()
@@ -17,7 +17,6 @@ const heading = ref<HTMLElement>()
 const stepDetails = ref<InstanceType<typeof StepDetails>>()
 const part = ref<TraceStep>()
 const group = computed(() => props.selection?.group)
-const point = computed(() => group.value && buildStepTokenPoints([group.value])[0])
 const stepLabel = computed(() => group.value && isExecutionStepGroup(group.value)
   ? 'STEP ' + String(group.value.index).padStart(2, '0')
   : '会话上下文')

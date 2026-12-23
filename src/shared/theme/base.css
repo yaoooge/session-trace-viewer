@@ -1,4 +1,6 @@
 * { box-sizing: border-box; }
+:root { scrollbar-gutter: stable; }
+:root:has(dialog:modal) { overflow: hidden; }
 body { margin: 0; min-width: 320px; min-height: 100vh; }
 button, input { font: inherit; }
 button, a, label.button { -webkit-tap-highlight-color: transparent; }

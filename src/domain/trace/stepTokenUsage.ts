@@ -10,6 +10,9 @@ export interface StepTokenPoint {
   context?: number
   total?: number
   withoutCacheRead?: number
+  contextDelta?: number
+  nextContext?: number
+  deltaUnavailable?: 'last' | 'boundary' | 'model' | 'usage' | 'overlap'
 }
 
 export interface StepTokenMarker {
@@ -31,6 +34,9 @@ export function splitReportedTokenUsage(usage?: TokenUsage) {
 
   const write = cacheWrite ?? 0
   const cache = cacheRead + write
+  // Without a reasoning field, input + output alone does not establish that
+  // a positive cache counter is included in the reported total.
+  if (cache > 0 && usage.reasoning === undefined && total === input + output) return unsplit
   // Check both conventions for input cache and output reasoning against each request total.
   const matches: Array<{ input: number; cacheWrite: number; output: number; reasoning: number; cacheRead: number }> = []
   for (const uncachedInput of new Set([input, input - cache])) {
@@ -59,33 +65,67 @@ export function contextCompactions(groups: TraceStepGroup[]): StepTokenMarker[] 
   return markers
 }
 
+function linkRequests(previous: StepTokenPoint, next: StepTokenPoint, boundary: boolean, verified: boolean) {
+  const a = previous.step.request
+  const b = next.step.request
+  if (boundary || a?.turn !== b?.turn || a?.sessionId !== b?.sessionId) {
+    previous.deltaUnavailable = 'boundary'
+  } else if (!a?.model || a.model !== b?.model || a.provider !== b.provider) {
+    previous.deltaUnavailable = 'model'
+  } else if ((a !== b && a.completedMs !== undefined && b.createdMs !== undefined && a.completedMs > b.createdMs)
+    || (previous.group.endMs !== undefined && next.group.startMs !== undefined && previous.group.endMs > next.group.startMs)) {
+    previous.deltaUnavailable = 'overlap'
+  } else if (!verified || previous.total === undefined || next.context === undefined) {
+    previous.deltaUnavailable = 'usage'
+  } else {
+    previous.nextContext = next.context
+    previous.contextDelta = next.context - previous.total
+  }
+}
+
 export function buildStepTokenPoints(groups: TraceStepGroup[]): StepTokenPoint[] {
-  return groups.filter(isExecutionStepGroup).map((group) => {
+  const points: StepTokenPoint[] = []
+  let boundary = false
+  let previousVerified = false
+  for (const group of groups) {
+    const reset = group.steps.some(part => part.label === 'compaction' || part.type === 'user')
+    if (!isExecutionStepGroup(group)) {
+      boundary ||= reset
+      continue
+    }
     const finish = group.steps.find((step) => step.type === 'step-finish')
     const step = finish ?? group.steps.find((part) => part.tokens?.source === 'reported') ?? group.steps[0]
     const usage = step.tokens?.source === 'reported' ? step.tokens : undefined
-    const { input, total, output, reasoning, cacheRead, cacheWrite } = usage ?? {}
-    const cache = (cacheRead ?? 0) + (cacheWrite ?? 0)
-    const base = input !== undefined && output !== undefined ? input + output : undefined
-    // Both output conventions exist. Positive cache must be distinguishable from reasoning.
-    const separateCache = base !== undefined && total !== undefined && cache > 0
-      && total !== base && total !== base + (reasoning ?? 0)
-      && (total === base + cache || total === base + cache + (reasoning ?? 0))
-    return {
-      index: group.index,
-      group,
-      step,
-      usage,
-      input,
-      context: input === undefined ? undefined : separateCache ? input + cache : cache === 0 ? input : undefined,
-      total,
-      withoutCacheRead: (separateCache || cacheRead === 0) && total !== undefined ? total - (cacheRead ?? 0) : undefined,
+    const { input, total, cacheRead, cacheWrite } = usage ?? {}
+    const split = splitReportedTokenUsage(usage)
+    const parts = split?.parts
+    const point: StepTokenPoint = {
+      index: group.index, group, step, usage, input, total,
+      context: parts ? parts.input + parts.cacheRead + parts.cacheWrite
+        : !cacheRead && !cacheWrite ? input : undefined,
+      withoutCacheRead: split?.withoutCacheRead,
     }
-  })
+    const previous = points.at(-1)
+    if (previous) linkRequests(previous, point, boundary || reset, previousVerified && !!parts)
+    points.push(point)
+    previousVerified = !!parts
+    boundary = reset
+  }
+  const last = points.at(-1)
+  if (last) last.deltaUnavailable = 'last'
+  return points
 }
 
-export function largestTokenSteps(points: StepTokenPoint[], metric: 'input' | 'context' | 'total' | 'withoutCacheRead', limit: number) {
-  return points.filter((point) => point[metric] !== undefined)
+export function sumContextDelta(points: StepTokenPoint[]) {
+  let net: number | undefined
+  for (const { contextDelta } of points) {
+    if (contextDelta !== undefined) net = (net ?? 0) + contextDelta
+  }
+  return net
+}
+
+export function largestTokenSteps(points: StepTokenPoint[], metric: 'input' | 'context' | 'total' | 'withoutCacheRead' | 'contextDelta', limit: number) {
+  return points.filter((point) => point[metric] !== undefined && (metric !== 'contextDelta' || point[metric] > 0))
     .sort((a, b) => b[metric]! - a[metric]! || a.index - b.index)
     .slice(0, limit)
 }

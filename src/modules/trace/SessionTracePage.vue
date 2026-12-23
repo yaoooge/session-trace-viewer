@@ -4,6 +4,7 @@ import { ArrowLeft, CalendarClock, ChartSpline, ChevronDown, ChevronsDown, Chevr
 import { countTraceSteps, groupTraceSteps, isExecutionStepGroup, summarizeTraceStepGroups } from '@/domain/trace/stepGroups'
 import { buildTaskPhases, taskPhaseForStep, type TraceTaskPhase } from '@/domain/trace/taskPhases'
 import { buildDurationTimeline } from '@/domain/trace/durationTimeline'
+import { buildStepTokenPoints } from '@/domain/trace/stepTokenUsage'
 import { isFailedStep, toolKey } from '@/domain/trace/traceSteps'
 import type { SessionTrace, StepType, TraceStep, TraceStepGroup } from '@/domain/trace/types'
 import type { TimelineFilter, TimelineStepEntry } from './types'
@@ -93,6 +94,11 @@ const filteredSteps = computed(() => {
 })
 
 const stepGroups = computed(() => groupTraceSteps(trace.value.steps))
+const tokenPoints = computed(() => buildStepTokenPoints(stepGroups.value))
+const selectedPoint = computed(() => {
+  const group = timelineDetails.value?.group
+  return group && isExecutionStepGroup(group) ? tokenPoints.value[group.index - 1] : undefined
+})
 const filteredStepIds = computed(() => new Set(filteredSteps.value.map((step) => step.id)))
 const visibleGroups = computed(() => stepGroups.value
   .map((group) => ({ group, steps: group.steps.filter((step) => filteredStepIds.value.has(step.id)) }))
@@ -273,7 +279,8 @@ onMounted(() => {
     </section>
     </div>
 
-    <SessionProcess v-if="processVisited" v-show="sessionView === 'process'" :trace="trace" :groups="stepGroups" @jump="locateAnalysisStep" />
+    <SessionProcess v-if="processVisited" v-show="sessionView === 'process'" :trace="trace" :groups="stepGroups"
+      :timeline="durationTimeline" :points="tokenPoints" @jump="locateAnalysisStep" />
 
     <section v-if="sessionView === 'timeline'" class="trace-panel panel">
       <div class="trace-toolbar">
@@ -349,5 +356,5 @@ onMounted(() => {
       <div v-else class="empty-state"><Search :size="24" /><h3>没有匹配步骤</h3><p>调整关键词或筛选条件后重试。</p></div>
     </section>
   </section>
-  <DetailPanel :selection="timelineDetails" @close="timelineDetails = undefined" />
+  <DetailPanel :selection="timelineDetails" :point="selectedPoint" @close="timelineDetails = undefined" />
 </template>

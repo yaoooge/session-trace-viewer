@@ -1,22 +1,36 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, toRef } from 'vue'
 import { Activity, ArrowLeft, ArrowRight, ArrowUpRight, Check, Diff, Info, List, Repeat2, Search, TriangleAlert, X } from 'lucide-vue-next'
 import PartDetails from './PartDetails.vue'
+import FileDetails from './FileDetails.vue'
+import DurationBreakdown from './DurationBreakdown.vue'
+import { formatElapsed } from '../processFormat'
+import type { buildDurationTimeline } from '@/domain/trace/durationTimeline'
 import SessionToolUsage from './SessionToolUsage.vue'
 import StepDetails from './StepDetails.vue'
 import StepTokenChart from './StepTokenChart.vue'
 import { analyzeSession, type DiagnosticAttempt, type DiagnosticChain, type DiagnosticKind, type Evidence, type RepeatGroup, type RepeatReason } from '@/domain/trace/sessionAnalysis'
 import { summarizeToolUsage, type ToolUsage } from '@/domain/trace/sessionToolUsage'
-import { buildStepTokenPoints, contextCompactions, largestTokenSteps, type StepTokenMarker, type StepTokenPoint } from '@/domain/trace/stepTokenUsage'
+import { contextCompactions, largestTokenSteps, type StepTokenMarker, type StepTokenPoint } from '@/domain/trace/stepTokenUsage'
 import { isFailedStep, toolKey } from '@/domain/trace/traceSteps'
 import { asRecord } from '@/domain/trace/values'
-import type { SessionTrace, TraceStep, TraceStepGroup } from '@/domain/trace/types'
+import type { FileDiffSummary, SessionTrace, TraceStep, TraceStepGroup } from '@/domain/trace/types'
 
-const props = defineProps<{ trace: SessionTrace; groups: TraceStepGroup[] }>()
+const props = defineProps<{
+  trace: SessionTrace
+  groups: TraceStepGroup[]
+  points: StepTokenPoint[]
+  timeline: ReturnType<typeof buildDurationTimeline>
+}>()
 const emit = defineEmits<{ jump: [step: TraceStep, openPart: boolean] }>()
 const analysis = computed(() => analyzeSession(props.trace, props.groups))
+const changes = computed(() => analysis.value.changes)
+const changeSource = computed(() => {
+  if (changes.value?.source === 'message') return '用户消息快照'
+  return changes.value?.overridesZeroSummary ? '会话文件明细' : '会话摘要'
+})
 const tools = computed(() => summarizeToolUsage(props.groups))
-const points = computed(() => buildStepTokenPoints(props.groups))
+const points = toRef(props, 'points')
 const chartMarkers = computed(() => {
   const markers = contextCompactions(props.groups)
   const timeouts = new Set(analysis.value.chains.flatMap((chain) => chain.attempts)
@@ -46,7 +60,7 @@ type Detail =
   | { type: 'chain'; chain: DiagnosticChain }
   | { type: 'repeat'; group: RepeatGroup }
   | { type: 'tool'; tool: ToolUsage }
-  | { type: 'file'; path: string; additions?: number; deletions?: number; calls: Evidence[] }
+  | ({ type: 'file'; path: string; calls: Evidence[]; showEdits?: boolean } & Partial<FileDiffSummary>)
   | { type: 'part'; evidence: Evidence; initialTab?: 'input' }
   | { type: 'events' | 'definitions' }
 const detail = ref<Detail>()
@@ -132,8 +146,8 @@ async function back() {
     stepDetails.value.focusPart(leaving.evidence.part)
     return
   }
-  if (detail.value?.type === 'tool' && leaving?.type === 'part') {
-    const call = document.getElementById('process-tool-call-' + leaving.evidence.part.id)
+  if ((detail.value?.type === 'tool' || detail.value?.type === 'file') && leaving?.type === 'part') {
+    const call = document.getElementById('process-' + detail.value.type + '-call-' + leaving.evidence.part.id)
     if (call) {
       call.focus()
       return
@@ -156,10 +170,13 @@ function jump(part: TraceStep) {
   emit('jump', part, openPart)
 }
 
-function selectEvidence(tab: typeof evidenceTab.value, scroll = false) {
+async function selectEvidence(tab: typeof evidenceTab.value, scroll = false) {
   if (tab !== evidenceTab.value) filter.value = ''
   evidenceTab.value = tab
-  if (scroll) evidencePane.value?.scrollIntoView({ block: 'nearest' })
+  if (scroll) {
+    await nextTick()
+    evidencePane.value?.scrollIntoView({ block: 'start' })
+  }
 }
 </script>
 
@@ -180,9 +197,9 @@ function selectEvidence(tab: typeof evidenceTab.value, scroll = false) {
       </button>
       <button type="button" class="panel process-metric" @click="selectEvidence('diff', true)">
         <span class="process-metric-label"><i class="process-icon green"><Diff :size="15" /></i>会话改动<ArrowUpRight :size="14" /></span>
-        <strong v-if="analysis.changes"><span class="process-positive">+{{ n(analysis.changes.additions) }}</span> <span class="process-negative">−{{ n(analysis.changes.deletions) }}</span></strong>
+        <strong v-if="changes"><span class="process-positive">+{{ n(changes.additions) }}</span> <span class="process-negative">−{{ n(changes.deletions) }}</span></strong>
         <strong v-else>未提供</strong>
-        <small v-if="analysis.changes">{{ n(analysis.changes.fileCount) }} 个文件 · {{ analysis.changes.source === 'session' ? '会话摘要' : '用户消息快照' }}</small>
+        <small v-if="changes">{{ n(changes.fileCount) }} 个文件 · {{ changeSource }}</small>
         <small v-else>未记录会话级 diff</small>
       </button>
       <button type="button" class="panel process-metric" @click="open({type:'events'})">
@@ -192,6 +209,8 @@ function selectEvidence(tab: typeof evidenceTab.value, scroll = false) {
         <small v-else>未记录工具调用</small>
       </button>
     </div>
+
+    <DurationBreakdown :timeline="timeline" />
 
     <div class="process-panels">
       <StepTokenChart :points="points" :markers="chartMarkers" @select="open({type:'point',point:$event})" />
@@ -213,11 +232,22 @@ function selectEvidence(tab: typeof evidenceTab.value, scroll = false) {
       </section>
     </div>
 
-    <SessionToolUsage :tools="tools" @select="open({ type: 'tool', tool: $event })" />
+    <SessionToolUsage :tools="tools" @select="open({ type: 'tool', tool: $event })"
+      @inspect="open({ type: 'part', evidence: $event })" />
 
     <section ref="evidencePane" class="panel process-evidence">
       <header class="process-panel-heading">
-        <div><h3>动作与改动证据</h3><p v-if="evidenceTab === 'repeat'">重复读文件 {{ analysis.counts.read.repeated }} / {{ analysis.counts.read.recognized }} · 重复命令 {{ analysis.counts.command.repeated }} / {{ analysis.counts.command.recognized }}</p><p v-else-if="evidenceTab === 'diff'">{{ analysis.changes ? n(analysis.changes.fileCount) + ' 个文件 · +' + n(analysis.changes.additions) + ' / −' + n(analysis.changes.deletions) : '未提供会话改动摘要' }}</p><p v-else>{{ analysis.editedFiles.reduce((total, file) => total + file.calls.length, 0) }} 次文件编辑 · {{ analysis.editedFiles.length }} 个文件</p></div>
+        <div>
+          <h3>动作与改动证据</h3>
+          <p v-if="evidenceTab === 'repeat'">重复读文件 {{ analysis.counts.read.repeated }} / {{ analysis.counts.read.recognized }} · 重复命令 {{ analysis.counts.command.repeated }} / {{ analysis.counts.command.recognized }}</p>
+          <p v-else-if="evidenceTab === 'diff'">
+            <template v-if="changes">
+              {{ n(changes.fileCount) }} 个文件 · +{{ n(changes.additions) }} / −{{ n(changes.deletions) }} · {{ changeSource }}<template v-if="changes.overridesZeroSummary">（会话摘要为 0）</template>
+            </template>
+            <template v-else>未提供会话改动摘要</template>
+          </p>
+          <p v-else>{{ analysis.editedFiles.reduce((total, file) => total + file.calls.length, 0) }} 次文件编辑 · {{ analysis.editedFiles.length }} 个文件</p>
+        </div>
         <button type="button" class="button secondary" @click="open({type:'definitions'})"><Info :size="14" /> 数据口径</button>
       </header>
       <div class="process-table-toolbar">
@@ -243,7 +273,11 @@ function selectEvidence(tab: typeof evidenceTab.value, scroll = false) {
         <table class="process-table">
           <thead><tr><th scope="col">文件</th><th scope="col" class="numeric">新增</th><th scope="col" class="numeric">删除</th></tr></thead>
           <tbody><tr v-for="file in files" :key="file.key">
-            <td class="process-path"><button type="button" class="process-text-button mono" :title="file.path" @click="open({type:'file',...file})">{{ file.path }}</button></td>
+            <td class="process-path">
+              <button type="button" class="process-text-button file-link" :title="file.path" aria-haspopup="dialog" @click="open({type:'file',...file})">
+                <span class="mono">{{ file.path }}</span><span v-if="file.diff" class="diff-label">Diff</span>
+              </button>
+            </td>
             <td class="numeric process-positive">+{{ n(file.additions) }}</td><td class="numeric process-negative">−{{ n(file.deletions) }}</td>
           </tr></tbody>
         </table>
@@ -260,7 +294,7 @@ function selectEvidence(tab: typeof evidenceTab.value, scroll = false) {
       <p v-else class="process-empty">{{ filter ? '没有匹配的记录' : evidenceTab === 'repeat' ? (repeatPopulation ? '没有识别到重复动作' : '没有可分组的读文件或命令记录') : evidenceTab === 'diff' ? (analysis.changedFiles ? '没有改动文件' : '未提供可核对的逐文件 diff') : '没有识别到成功的文件编辑' }}</p>
     </section>
 
-    <dialog ref="dialog" class="workspace-drawer process-drawer" aria-labelledby="process-detail-heading" @close="closed" @click.self="dialog?.close()">
+    <dialog ref="dialog" class="workspace-drawer process-drawer" :class="{ 'diff-drawer': detail?.type === 'file' && detail.diff }" aria-labelledby="process-detail-heading" @close="closed" @click.self="dialog?.close()">
       <template v-if="detail">
         <header class="drawer-heading">
           <div>
@@ -271,12 +305,13 @@ function selectEvidence(tab: typeof evidenceTab.value, scroll = false) {
           </div>
           <button class="table-icon" type="button" aria-label="关闭分析详情" @click="dialog?.close()"><X :size="18" /></button>
         </header>
-        <div class="drawer-body" :class="{ 'process-part-body': detail.type === 'part' }">
+        <div class="drawer-body" :class="{ 'process-part-body': detail.type === 'part', 'file-body': detail.type === 'file' }">
           <template v-if="detail.type === 'definitions'">
             <dl class="process-definitions">
               <dt>重复动作</dt><dd>读取按路径和范围分组，命令按工作目录和原文分组。每组从第二次起计入重复。已识别读 {{ analysis.counts.read.recognized }} / {{ analysis.counts.read.seen }}，命令 {{ analysis.counts.command.recognized }} / {{ analysis.counts.command.seen }}。</dd>
               <dt>上下文与消耗</dt><dd>优先使用 STEP 完成记录。含缓存输入按可验证的字段关系计算。消耗图使用上报总量，「扣除缓存读」只包含能确认缓存计法的记录。</dd>
-              <dt>改动</dt><dd>增删行取会话摘要或可识别的消息快照。编辑次数取成功的编辑调用。</dd>
+              <dt>上下文增量</dt><dd>下一 STEP 观测输入减去当前 STEP 上报总量，包含工具回包和消息包装。负值表示上下文缩短。净变化仅累加可比的相邻步骤，跳过用户消息、上下文压缩、模型或会话切换、请求重叠和用量无法核实的情况。同一步内多个工具共享该增量，不能据此分别计算工具消耗。</dd>
+              <dt>改动</dt><dd>优先采用会话摘要。若摘要缺失或文件数、增删行数均为 0，先查会话的逐文件明细，再查唯一一条用户消息的快照。编辑热区单独统计成功的编辑调用。</dd>
               <dt>异常与重试</dt><dd>根据日志显示退出码、中止、超时等结果。只有匹配到同一目标的后续尝试，且日志记录了成功结果，才标示重试成功。</dd>
               <dt>工具统计</dt><dd>按工具名称归组，每条工具记录计一次。同一 STEP 内的多次调用分别计数。STEP 外的记录标为会话上下文。</dd>
             </dl>
@@ -304,7 +339,7 @@ function selectEvidence(tab: typeof evidenceTab.value, scroll = false) {
                   @click="open({ type: 'part', evidence: call })"
                 >
                   <span class="process-tool-call-body">
-                    <strong class="mono">{{ label(call) }}</strong>
+                    <strong class="mono">{{ label(call) }} · {{ formatElapsed(call.durationMs) }}</strong>
                     <small v-if="callSummary(call.part)">{{ callSummary(call.part) }}</small>
                   </span>
                   <span class="process-status" :class="isFailedStep(call.part) ? 'pending' : 'unknown'">{{ call.part.status || '未提供状态' }}</span>
@@ -313,12 +348,14 @@ function selectEvidence(tab: typeof evidenceTab.value, scroll = false) {
               </li>
             </ul>
           </template>
-          <template v-else-if="detail.type === 'file'">
-            <p class="process-detail-summary mono">{{ detail.path }}</p>
-            <p v-if="detail.additions !== undefined">新增 {{ n(detail.additions) }} · 删除 {{ n(detail.deletions) }}</p>
-            <p>显式编辑调用 {{ detail.calls.length }} 次</p>
-            <ul class="process-detail-list"><li v-for="call in detail.calls" :key="call.part.id"><div><strong>{{ label(call) }}</strong><small>{{ displayName(call.part) }}</small></div><button class="process-text-button" type="button" @click="open({type:'part',evidence:call})">证据 <ArrowUpRight :size="13" /></button></li></ul>
-          </template>
+          <FileDetails v-else-if="detail.type === 'file'" v-model:show-edits="detail.showEdits" :file="detail" :source="changeSource" :edit-count="detail.calls.length">
+            <ul class="process-detail-list">
+              <li v-for="call in detail.calls" :key="call.part.id">
+                <div><strong>{{ label(call) }}</strong><small>{{ displayName(call.part) }}</small></div>
+                <button :id="'process-file-call-' + call.part.id" class="process-text-button" type="button" @click="open({type:'part',evidence:call})">证据 <ArrowUpRight :size="13" /></button>
+              </li>
+            </ul>
+          </FileDetails>
           <template v-else-if="detail.type === 'point'">
             <StepDetails ref="stepDetails" :group="detail.point.group" :point="detail.point" @select="openStepPart" />
           </template>
@@ -341,6 +378,11 @@ function selectEvidence(tab: typeof evidenceTab.value, scroll = false) {
 </template>
 
 <style scoped>
+.process-path .file-link { display: inline-flex; gap: 8px; }
+.file-link .mono { overflow: hidden; text-overflow: ellipsis; }
+.diff-label { flex: none; padding: 1px 5px; border-radius: 4px; color: var(--brand-deep); background: var(--brand-soft); font-size: 11px; }
+.process-drawer.diff-drawer { width: min(860px, 100%); }
+.file-body { display: flex; flex-direction: column; min-width: 0; }
 .process-tool-calls { list-style: none; margin: 0; padding: 0; }
 .process-tool-calls li + li { border-top: 1px solid var(--line); }
 .process-tool-call { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, max-content) auto; align-items: center; gap: 8px; width: 100%; padding: 10px 4px; border: 0; background: transparent; text-align: left; cursor: pointer; }

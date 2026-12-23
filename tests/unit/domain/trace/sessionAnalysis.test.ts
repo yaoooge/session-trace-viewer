@@ -82,4 +82,48 @@ describe('process analysis', () => {
     expect(parse([message], summary).analysis.changedFiles?.[0]).toMatchObject({ path: 'other.ts', additions: 6, deletions: 2 })
     expect(parse([message], { ...summary, summary_files: 2 }).analysis.changedFiles).toBeUndefined()
   })
+
+  it('uses the single user snapshot for both totals and file evidence when the SQLite summary is all zero', () => {
+    const { analysis } = parse([
+      { info: { role: 'user', summary: { diffs: [
+        { file: 'config.json', additions: 2, deletions: 1 },
+        { file: 'src/main.ts', additions: 8, deletions: 3 },
+      ] } } },
+      { info: { role: 'assistant' }, parts: [
+        tool('edit', { filePath: '/repo/src/main.ts' }),
+        tool('edit', { filePath: '/repo/src/main.ts' }),
+        tool('write', { filePath: '/repo/tmp.log' }),
+      ] },
+    ], { summary_additions: 0, summary_deletions: 0, summary_files: 0, summary_diffs: null })
+
+    expect(analysis.changes).toMatchObject({ additions: 10, deletions: 4, fileCount: 2, source: 'message', overridesZeroSummary: true })
+    expect(analysis.changedFiles?.map((file) => [file.path, file.calls.length])).toEqual([['src/main.ts', 2], ['config.json', 0]])
+    expect(analysis.editedFiles.map((file) => file.path)).toContain('tmp.log')
+  })
+
+  it('prefers nonempty session diffs to a message snapshot when the JSON summary is all zero', () => {
+    const message = { info: { role: 'user', summary: { diffs: [{ file: 'earlier.ts', additions: 6, deletions: 2 }] } } }
+    const summary = { additions: 0, deletions: 0, files: 0 }
+    const diffs = [{ file: 'final.ts', additions: 0, deletions: 5 }]
+    expect(parse([message], { summary: { ...summary, diffs } }).analysis.changes).toMatchObject({
+      source: 'session', additions: 0, deletions: 5, fileCount: 1, files: [{ path: 'final.ts' }], overridesZeroSummary: true,
+    })
+    expect(parse([message], { summary: { ...summary, diffs: [] } }).analysis.changes).toMatchObject({
+      source: 'message', additions: 6, deletions: 2, fileCount: 1,
+    })
+  })
+
+  it('keeps real zero totals and rejects invalid or ambiguous message snapshots', () => {
+    const summary = { additions: 0, deletions: 0, files: 0 }
+    const diff = { file: 'a.ts', additions: 2, deletions: 0 }
+    const user = (diffs: unknown[]) => ({ info: { role: 'user', summary: { diffs } } })
+    for (const messages of [[], [user([])], [user([diff, diff])], [user([diff, { file: 'b.ts' }])], [user([diff]), user([])]]) {
+      const { changes } = parse(messages, { summary }).analysis
+      expect(changes).toMatchObject({ source: 'session', additions: 0, deletions: 0, fileCount: 0 })
+      expect(changes?.overridesZeroSummary).toBeFalsy()
+    }
+    expect(parse([user([diff])], { summary: { ...summary, files: 1 } }).analysis.changes).toMatchObject({
+      source: 'session', additions: 0, deletions: 0, fileCount: 1,
+    })
+  })
 })

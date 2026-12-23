@@ -2,7 +2,7 @@ import { isExecutionStepGroup } from './stepGroups'
 import { isFailedStep, toolKey } from './traceSteps'
 import { sumStepDurations } from './aggregate'
 import type { TraceTaskPhase } from './taskPhases'
-import type { SessionMetadata, TraceStepGroup } from './types'
+import type { SessionMetadata, TraceStep, TraceStepGroup } from './types'
 
 interface TimeSpan {
   startMs: number
@@ -158,7 +158,7 @@ export function buildDurationTimeline(groups: TraceStepGroup[], phases: TraceTas
     breakdown = { waitingMs, replyWaitingMs, executionMs, otherMs }
   }
 
-  if (!Number.isFinite(earliest)) return { rows, tasks, waits, replyWaits, breakdown, bounds: undefined }
+  if (!Number.isFinite(earliest)) return { rows, tasks, waits, replyWaits, breakdown, sessionSpan, bounds: undefined }
   for (const task of tasks) {
     if (!task.span) continue
     earliest = Math.min(earliest, task.span.startMs)
@@ -166,7 +166,82 @@ export function buildDurationTimeline(groups: TraceStepGroup[], phases: TraceTas
   }
   const startMs = Math.min(earliest, durationStartMs ?? metadata.startedAtMs ?? earliest, waits[0]?.startMs ?? earliest)
   const endMs = Math.max(latest, durationEndMs ?? latest, waits.at(-1)?.endMs ?? latest, startMs + 1)
-  return { rows, tasks, waits, replyWaits, breakdown, bounds: { startMs, endMs } }
+  return { rows, tasks, waits, replyWaits, breakdown, sessionSpan, bounds: { startMs, endMs } }
+}
+
+/** Partition the existing timeline without counting concurrent PARTs twice. */
+export function attributeDuration(timeline: ReturnType<typeof buildDurationTimeline>) {
+  const { breakdown, sessionSpan, rows, waits, replyWaits } = timeline
+  if (!breakdown || !sessionSpan) return
+
+  const failed: TimeSpan[] = []
+  const tools: TimeSpan[] = []
+  const reasoning: TimeSpan[] = []
+  const beforeSteps: TimeSpan[] = []
+  const lastEnds = new Map<NonNullable<TraceStep['request']>, number | undefined>()
+  const incomplete = new Set<TimeSpan[]>()
+  let missing = 0
+  for (const { group, span } of rows) {
+    for (const part of group.steps) {
+      const request = part.request
+      if (request && part.type === 'step-start') {
+        const startMs = request.createdMs
+        if (!lastEnds.has(request) && startMs !== undefined && part.startMs !== undefined && part.startMs >= startMs) {
+          beforeSteps.push({ startMs, endMs: part.startMs })
+        }
+        lastEnds.set(request, undefined)
+      } else if (request && part.type === 'step-finish') {
+        lastEnds.set(request, span?.endMs)
+      }
+      if (part.type !== 'tool' && part.type !== 'reasoning' && part.type !== 'thought') continue
+      const { startMs, endMs } = part
+      const target = part.type !== 'tool' ? reasoning
+        : part.status === 'completed' && toolKey(part) === 'question' ? waits
+        : isFailedStep(part) ? failed : tools
+      if (!span || startMs === undefined || endMs === undefined || endMs < startMs) {
+        missing++
+        incomplete.add(target)
+        continue
+      }
+      if (target !== waits) target.push({ startMs, endMs })
+    }
+  }
+
+  // Precedence: confirmed waits, failed tools, remaining tools, reasoning.
+  let occupied = waits
+  function take(spans: TimeSpan[]) {
+    const next = mergeSpans([...occupied, ...spans], sessionSpan)
+    const ms = totalDuration(next) - totalDuration(occupied)
+    occupied = next
+    return !spans.length && incomplete.has(spans) ? undefined : ms
+  }
+  const failedMs = take(failed)
+  const toolsMs = take(tools)
+  const reasoningMs = take(reasoning)
+  const gaps = gapsBetweenSpans(sessionSpan, [...waits, ...replyWaits, ...rows.flatMap(row => row.span ?? [])])
+  const afterSteps: TimeSpan[] = []
+  for (const [{ completedMs }, startMs] of lastEnds) {
+    if (startMs !== undefined && completedMs !== undefined && completedMs >= startMs) {
+      afterSteps.push({ startMs, endMs: completedMs })
+    }
+  }
+  // If messages overlap, attribute shared gap time to the next request only once.
+  const before = mergeSpans(beforeSteps, sessionSpan)
+  const beforeStepMs = beforeSteps.length ? overlapDuration(gaps, before) : undefined
+  const afterStepMs = afterSteps.length
+    ? overlapDuration(gaps, mergeSpans([...before, ...afterSteps], sessionSpan)) - (beforeStepMs ?? 0)
+    : undefined
+  const { executionMs, waitingMs, replyWaitingMs, otherMs } = breakdown
+  return {
+    totalMs: sessionSpan.endMs - sessionSpan.startMs,
+    waitingMs: incomplete.has(waits) && !waits.length && !replyWaits.length ? undefined : waitingMs + replyWaitingMs,
+    failedMs, toolsMs, reasoningMs,
+    otherStepMs: executionMs - (failedMs ?? 0) - (toolsMs ?? 0) - (reasoningMs ?? 0),
+    outsideMs: otherMs,
+    beforeStepMs, afterStepMs,
+    remainingGapMs: beforeStepMs !== undefined && afterStepMs !== undefined ? otherMs - beforeStepMs - afterStepMs : undefined,
+    missing,
+  }
 }
 
 export function timelineTickInterval(visibleDurationMs: number, widthPx: number) {

@@ -33,6 +33,15 @@ export interface TraceStep {
   callId?: string
   sourceId?: string
   messageId?: string
+  /** Provenance of a completed model request, for adjacent STEP comparisons. */
+  request?: {
+    model?: string
+    provider?: string
+    sessionId?: string
+    turn: number
+    createdMs?: number
+    completedMs?: number
+  }
   directory?: string
   exitCode?: number
   rawError?: unknown
@@ -74,11 +83,14 @@ export interface SessionMetadata {
   reportedAssistantTurnCount?: number
 }
 
+export type FileDiffContent = { patch: string } | { before: string; after: string }
+
 export interface FileDiffSummary {
   path: string
   additions: number
   deletions: number
   status?: string
+  diff?: FileDiffContent
 }
 
 export interface TraceChanges {
@@ -87,6 +99,7 @@ export interface TraceChanges {
   fileCount: number
   files?: FileDiffSummary[]
   source: 'session' | 'message'
+  overridesZeroSummary?: boolean
 }
 
 export interface SessionTrace {

@@ -1,6 +1,7 @@
-import type { FileDiffSummary, SessionTrace, TokenUsage, TraceChanges, TraceStep } from '../types'
+import type { SessionTrace, TokenUsage, TraceStep } from '../types'
 import { sumStepDurations, sumTokens } from '../aggregate'
 import { asNumber, asRecord, asString, safeJsonParse } from '../values'
+import { readChanges } from './changes'
 import { buildSearchText, compactText, normalizeStepType } from './utils'
 
 function unwrap(value: unknown): unknown {
@@ -86,51 +87,6 @@ function collectParts(root: unknown, messages: Record<string, unknown>[]): Array
   return result
 }
 
-function fileDiffs(value: unknown): FileDiffSummary[] | undefined {
-  if (!Array.isArray(value)) return undefined
-  const files: FileDiffSummary[] = []
-  const paths = new Set<string>()
-  for (const item of value) {
-    const record = asRecord(item)
-    const path = asString(record?.file) ?? asString(record?.path)
-    const additions = asNumber(record?.additions)
-    const deletions = asNumber(record?.deletions)
-    if (!path || paths.has(path) || additions === undefined || deletions === undefined
-      || ![additions, deletions].every((count) => Number.isInteger(count) && count >= 0)) return undefined
-    paths.add(path)
-    files.push({ path, additions, deletions, status: asString(record?.status) })
-  }
-  return files
-}
-
-function summarizeDiffs(files: FileDiffSummary[]) {
-  return {
-    additions: files.reduce((total, file) => total + file.additions, 0),
-    deletions: files.reduce((total, file) => total + file.deletions, 0),
-    fileCount: files.length,
-  }
-}
-
-function readChanges(info: Record<string, unknown> | undefined, messages: Record<string, unknown>[]): TraceChanges | undefined {
-  const summary = asRecord(info?.summary)
-  const files = fileDiffs(summary?.diffs ?? (Array.isArray(summary?.files) ? summary.files : unwrap(info?.summary_diffs)))
-  const additions = asNumber(summary?.additions) ?? asNumber(info?.summary_additions)
-  const deletions = asNumber(summary?.deletions) ?? asNumber(info?.summary_deletions)
-  const fileCount = asNumber(summary?.files) ?? asNumber(info?.summary_files)
-  const userMessages = messages.map(messageInfo).filter((message) => message.role === 'user')
-  const snapshot = userMessages.length === 1 ? fileDiffs(asRecord(userMessages[0].summary)?.diffs) : undefined
-  if (additions !== undefined && deletions !== undefined && fileCount !== undefined) {
-    const matching = [files, snapshot].find((candidate) => {
-      if (!candidate) return false
-      const totals = summarizeDiffs(candidate)
-      return totals.additions === additions && totals.deletions === deletions && totals.fileCount === fileCount
-    })
-    return { additions, deletions, fileCount, files: matching, source: 'session' }
-  }
-  if (files) return { ...summarizeDiffs(files), files, source: 'session' }
-  if (snapshot) return { ...summarizeDiffs(snapshot), files: snapshot, source: 'message' }
-}
-
 export function parseOpenCodeJson(root: unknown, fileName: string): SessionTrace {
   const messages = collectMessages(root)
   const messageStarts = new Map(messages.map((message) => [message, timeRange(messageInfo(message)).startMs]))
@@ -146,6 +102,24 @@ export function parseOpenCodeJson(root: unknown, fileName: string): SessionTrace
   })
   const steps: TraceStep[] = []
   const messageOrder = new Map(messages.map((message, index) => [message, index]))
+  let turn = 0
+  const requests = new Map(messages.map((message) => {
+    const info = messageInfo(message)
+    if (info.role === 'user' || info.error || info.summary === true) turn++
+    const model = asRecord(info.model)
+    const defaults = asRecord(sessionInfo?.model)
+    const request = info.role === 'assistant' && !info.error && info.summary !== true ? {
+      model: asString(info.modelID) ?? asString(model?.modelID) ?? asString(model?.id)
+        ?? asString(sessionInfo?.modelID) ?? asString(defaults?.modelID) ?? asString(defaults?.id),
+      provider: asString(info.providerID) ?? asString(model?.providerID) ?? asString(model?.provider)
+        ?? asString(sessionInfo?.providerID) ?? asString(defaults?.providerID) ?? asString(defaults?.provider),
+      sessionId: asString(info.sessionID),
+      turn,
+      createdMs: messageStarts.get(message),
+      completedMs: asNumber(asRecord(info.time)?.completed),
+    } : undefined
+    return [message, request]
+  }))
   const order = new Map<string, number>()
   const finishedByMessage = new Map<Record<string, unknown>, number>()
   for (const { part, message } of partEntries) {
@@ -211,6 +185,7 @@ export function parseOpenCodeJson(root: unknown, fileName: string): SessionTrace
       callId: asString(part.callID) ?? asString(part.callId),
       sourceId: asString(part.id),
       messageId: asString(info?.id) ?? asString(part.messageID),
+      request: message && (type === 'step-finish' || type === 'step-start') ? requests.get(message) : undefined,
       directory: asString(asRecord(info?.path)?.cwd),
       exitCode: asNumber(metadata?.exit) ?? asNumber(metadata?.exitCode) ?? asNumber(state?.exitCode) ?? asNumber(part.exitCode),
       rawError: state?.error ?? part.error,
@@ -277,7 +252,7 @@ export function parseOpenCodeJson(root: unknown, fileName: string): SessionTrace
     },
     steps,
     tokens: sumTokens(messageTokens.some(Boolean) ? messageTokens : steps.filter((step) => step.type === 'step-finish').map((step) => step.tokens)),
-    changes: readChanges(sessionInfo, messages),
+    changes: readChanges(sessionInfo, messages.map(messageInfo)),
     warnings,
   }
 }

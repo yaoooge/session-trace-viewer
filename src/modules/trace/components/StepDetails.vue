@@ -4,6 +4,7 @@ import { Coins, List } from 'lucide-vue-next'
 import TimelineItem from './TimelineItem.vue'
 import TokenBreakdown from './TokenBreakdown.vue'
 import { formatTime } from '@/shared/format/time'
+import { formatContextDelta } from '../processFormat'
 import type { StepTokenPoint } from '@/domain/trace/stepTokenUsage'
 import type { TraceStep, TraceStepGroup } from '@/domain/trace/types'
 
@@ -45,6 +46,8 @@ defineExpose({ focusPart })
     <dt>上报总量</dt><dd>{{ n(point.total) }}</dd>
     <dt>扣除缓存读</dt><dd>{{ n(point.withoutCacheRead) }}</dd>
     <dt>观测输入</dt><dd>{{ n(point.context) }}</dd>
+    <dt>下一 STEP 观测输入</dt><dd>{{ n(point.nextContext) }}</dd>
+    <dt>上下文增量</dt><dd>{{ formatContextDelta(point) }}</dd>
     <dt>原始 input</dt><dd>{{ n(point.input) }}</dd>
     <dt>缓存读</dt><dd>{{ n(point.usage?.cacheRead) }}</dd>
     <dt>缓存写</dt><dd>{{ n(point.usage?.cacheWrite) }}</dd>

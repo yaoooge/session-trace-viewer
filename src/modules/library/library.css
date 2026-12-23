@@ -44,6 +44,9 @@
 .history-panel .history-empty { margin: 12px; }
 .history-tools { justify-content: flex-start; flex-wrap: wrap; padding: 9px 16px; }
 .history-tools .search-box { width: min(340px, 100%); }
+.session-history .history-tools .search-box { flex: 1 1 180px; min-width: 0; max-width: 340px; }
+.session-history .history-tools .history-directory-filter { max-width: 230px; }
+.history-directory-filter input::-webkit-search-cancel-button { display: none; }
 .history-tools select, .history-rename input { padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: #fff; font-size: 13px; color: var(--ink); }
 .history-tools select { min-height: 34px; }
 .history-tools > span { margin-left: auto; font-size: 12px; color: var(--muted); }

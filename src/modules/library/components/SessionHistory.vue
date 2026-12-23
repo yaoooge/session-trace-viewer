@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import { Check, Download, FileJson2, FileText, FolderPlus, History, Inbox, Pencil, Plus, Search, Trash2, X } from 'lucide-vue-next'
+import { Check, Download, FileJson2, FileText, FolderOpen, FolderPlus, History, Inbox, Pencil, Plus, Search, Trash2, X } from 'lucide-vue-next'
 import { formatDateTime } from '@/shared/format/time'
 import { matchesSessionSearch } from '../sessionSearch'
 import { isDatabaseSession, type StoredSession } from '../types'
@@ -27,18 +27,27 @@ const sourceNames: Record<StoredSession['format'], string> = {
   'generic-json': 'JSON',
 }
 const query = ref('')
+const directoryQuery = ref('')
+const directoryInput = ref<HTMLInputElement>()
 const source = ref('')
 const renaming = ref<string>()
 const title = ref('')
 const input = ref<HTMLInputElement[]>([])
 const visibleSessions = computed(() => {
   const filter = query.value.trim().toLowerCase()
+  const directoryFilter = directoryQuery.value.trim().toLowerCase()
   return props.sessions.filter((session) =>
     (!source.value || session.format === source.value)
-    && matchesSessionSearch(session, filter),
+    && matchesSessionSearch(session, filter)
+    && (!directoryFilter || session.directory?.toLowerCase().includes(directoryFilter)),
   )
 })
 const visibleSelected = computed(() => visibleSessions.value.filter(({ id }) => selected.value.has(id)).length)
+
+function clearDirectoryFilter() {
+  directoryQuery.value = ''
+  directoryInput.value?.focus()
+}
 
 function selectSessions(ids: string[], checked: boolean) {
   const next = new Set(selectedIds.value)
@@ -80,6 +89,11 @@ function submitRename(session: StoredSession) {
     <section v-else class="panel history-panel">
       <div class="history-tools">
         <label class="search-box"><Search :size="15" /><input v-model="query" type="search" placeholder="搜索会话名称、文件或目录" aria-label="搜索会话名称、文件或目录" /></label>
+        <div class="search-box history-directory-filter">
+          <FolderOpen :size="15" aria-hidden="true" />
+          <input ref="directoryInput" v-model="directoryQuery" type="search" placeholder="按工作目录筛选" aria-label="按工作目录筛选" spellcheck="false" />
+          <button v-if="directoryQuery" type="button" title="清除工作目录筛选" aria-label="清除工作目录筛选" @click="clearDirectoryFilter"><X :size="13" /></button>
+        </div>
         <select v-model="source" aria-label="会话来源">
           <option value="">全部来源</option>
           <option v-for="(label, format) in sourceNames" :key="format" :value="format">{{ label }}</option>
