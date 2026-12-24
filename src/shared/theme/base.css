@@ -68,7 +68,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .table-icon:hover:not(:disabled) { background: #f1f1f7; }
 .table-icon.danger-action:hover { color: var(--danger); }
 .workspace-drawer, .workspace-modal { color: var(--ink); background: var(--panel); border: 1px solid var(--line); padding: 0; box-shadow: 0 16px 40px #12141f35; }
-.workspace-drawer { inset: 0 0 0 auto; margin: 0; height: 100dvh; max-height: 100dvh; width: min(456px, 100%); max-width: 100%; border-radius: 12px 0 0 12px; }
+.workspace-drawer { inset: 0 0 0 auto; margin: 0; height: 100dvh; max-height: 100dvh; width: min(560px, 100%); max-width: 100%; border-radius: 12px 0 0 12px; }
 .workspace-drawer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
 .workspace-modal { width: min(400px, calc(100% - 32px)); border-radius: 12px; }
 .workspace-drawer::backdrop, .workspace-modal::backdrop { background: #12141f66; backdrop-filter: blur(2px); }

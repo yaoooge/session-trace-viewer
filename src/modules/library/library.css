@@ -102,8 +102,9 @@
 .import-drawer .session-id-form button:hover:not(:disabled) { color: var(--brand-deep); background: var(--brand-soft); }
 .import-drawer .session-db-preview { border-color: var(--line); }
 .import-drawer .session-source-error { color: var(--danger); background: #fff0f1; }
-.import-drawer .session-browser-search { display: flex; gap: 6px; margin: 8px 0 12px; }
-.import-drawer .session-browser-search input { flex: 1 1 auto; width: 100%; }
+.import-drawer .session-browser-search { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+.import-drawer .session-browser-search input { flex: 1 1 220px; width: auto; min-width: 180px; }
+.import-drawer .session-browser-search .button { flex: 0 0 auto; min-width: 78px; white-space: nowrap; }
 .import-drawer .session-browser-results button { padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: #fff; }
 .import-drawer .session-browser-results button:hover { background: var(--brand-soft); }
 .import-drawer .session-browser-results li + li { border: 0; margin-top: 6px; }

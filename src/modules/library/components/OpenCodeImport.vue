@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowRight, ChevronDown, Database, LoaderCircle, Search } from 'lucide-vue-next'
+import { ArrowRight, ChevronDown, Database, LoaderCircle, RefreshCw, Search } from 'lucide-vue-next'
 import { computed, ref, shallowRef, useId, watch } from 'vue'
 import { searchDatabaseSessions, type SessionDatabaseSource } from '@/platform/openCodeSessionClient'
 
@@ -56,20 +56,28 @@ function commitPathOnEnter(event: KeyboardEvent) {
   rememberPath(customPath.value)
 }
 
+function resetListing(clearQuery = false) {
+  listing.value?.abort()
+  listing.value = undefined
+  result.value = undefined
+  listError.value = ''
+  if (clearQuery) appliedQuery.value = ''
+}
+
 watch(source, (selected) => {
   if (selected === 'custom' && !path.value.trim()) path.value = pathHistory.value[0] ?? ''
 })
 
 watch([sourceReady, customPath], () => {
-  listing.value?.abort()
-  listing.value = undefined
-  result.value = undefined
-  listError.value = ''
-  appliedQuery.value = ''
+  resetListing(true)
 })
 
 watch([() => props.active, sourceReady, customPath], ([active, ready, path], _, onCleanup) => {
-  if (!active || !ready || result.value || listing.value) return
+  if (!active) {
+    resetListing()
+    return
+  }
+  if (!ready || result.value || listing.value) return
   const timer = setTimeout(() => void search(appliedQuery.value), path ? 350 : 0)
   onCleanup(() => clearTimeout(timer))
 }, { immediate: true })
@@ -97,6 +105,12 @@ async function search(term: string, append = false) {
   } finally {
     if (listing.value === request) listing.value = undefined
   }
+}
+
+function refresh() {
+  if (!sourceReady.value || listing.value) return
+  resetListing()
+  void search(appliedQuery.value)
 }
 
 function openSession(id: string) {
@@ -140,6 +154,7 @@ function openSession(id: string) {
       <form class="session-browser-search" @submit.prevent="search(query)">
         <input v-model="query" type="search" :disabled="busy" autocomplete="off" spellcheck="false" placeholder="搜索标题、目录或 ID" aria-label="搜索标题、工作目录或 Session ID" />
         <button class="button secondary" type="submit" :disabled="busy || !!listing"><Search :size="15" /> 搜索</button>
+        <button class="button secondary" type="button" :disabled="busy || !!listing" @click="refresh"><RefreshCw :size="15" /> 刷新</button>
         <button v-if="directId" class="button secondary" type="button" :disabled="busy" @click="openSession(directId)"><ArrowRight :size="15" /> 读取 ID</button>
       </form>
       <h3 :id="formId + '-recent'">{{ appliedQuery ? '搜索结果' : '数据库最近会话' }}</h3>

@@ -28,7 +28,7 @@ function isSessionListCursor(value: unknown): value is SessionListCursor {
 }
 
 async function requestSession(endpoint: string, body?: object, signal?: AbortSignal) {
-  const options: RequestInit = { signal }
+  const options: RequestInit = { signal, cache: 'no-store' }
   if (body) {
     options.method = 'POST'
     options.headers = { 'Content-Type': 'application/json' }

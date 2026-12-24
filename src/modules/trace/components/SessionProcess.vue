@@ -390,7 +390,7 @@ async function selectEvidence(tab: typeof evidenceTab.value, scroll = false) {
 .process-tool-call:focus-visible { outline-offset: -2px; }
 .process-tool-call-body { min-width: 0; }
 .process-tool-call-body strong { font-size: 12px; }
-.process-tool-call-body small { display: block; overflow: hidden; margin-top: 4px; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.process-tool-call-body small { display: block; overflow-wrap: anywhere; margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.45; white-space: normal; }
 .process-tool-call .process-status { max-width: 84px; overflow: hidden; text-overflow: ellipsis; }
 .process-tool-call > svg { color: var(--brand-deep); }
 </style>
